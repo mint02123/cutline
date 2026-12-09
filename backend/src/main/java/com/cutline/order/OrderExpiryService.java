@@ -41,15 +41,18 @@ public class OrderExpiryService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final HoldRelease holdRelease;
+    private final OrderEvents events;
     private final Clock clock;
     private final int batchSize;
     private final AtomicLong failures = new AtomicLong();
 
-    public OrderExpiryService(JdbcTemplate jdbc, TransactionTemplate tx, HoldRelease holdRelease, Clock clock,
+    public OrderExpiryService(JdbcTemplate jdbc, TransactionTemplate tx, HoldRelease holdRelease, OrderEvents events,
+                              Clock clock,
                               @Value("${cutline.order.expiry.batch-size:100}") int batchSize) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.holdRelease = holdRelease;
+        this.events = events;
         this.clock = clock;
         this.batchSize = batchSize;
     }
@@ -106,6 +109,7 @@ public class OrderExpiryService {
         }
 
         holdRelease.release(orderId);
+        events.expired(orderId);
         return true;
     }
 

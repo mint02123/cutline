@@ -41,6 +41,24 @@ WHERE p.status = 'APPROVED' AND o.status <> 'PAID';
 SELECT CONCAT('order ', p.order_id, ': payment=', p.status)
 FROM payment p WHERE p.status IN ('REQUESTED', 'UNKNOWN');
 
+-- [order_events_recorded] 주문의 상태 전이마다 아웃박스 이벤트가 정확히 1건 있다 (3단계 설계 3-2)
+SELECT CONCAT('order ', o.id, ' (', o.status, ', payment ', COALESCE(p.status, 'none'), '): placed=', COALESCE(e.placed, 0),
+              ' paid=', COALESCE(e.paid, 0), ' expired=', COALESCE(e.expired, 0), ' canceled=', COALESCE(e.canceled, 0),
+              ' refunded=', COALESCE(e.refunded, 0), ' payment_canceled=', COALESCE(e.payment_canceled, 0))
+FROM orders o
+LEFT JOIN payment p ON p.order_id = o.id
+LEFT JOIN (SELECT aggregate_id,
+                  SUM(event_type = 'OrderPlaced') AS placed, SUM(event_type = 'OrderPaid') AS paid,
+                  SUM(event_type = 'OrderExpired') AS expired, SUM(event_type = 'OrderCanceled') AS canceled,
+                  SUM(event_type = 'OrderRefunded') AS refunded, SUM(event_type = 'PaymentCanceled') AS payment_canceled
+           FROM outbox_event WHERE aggregate_type = 'order' GROUP BY aggregate_id) e ON e.aggregate_id = o.id
+WHERE COALESCE(e.placed, 0) <> 1
+   OR COALESCE(e.paid, 0) <> (o.status IN ('PAID', 'REFUNDED'))
+   OR COALESCE(e.expired, 0) <> (o.status = 'EXPIRED')
+   OR COALESCE(e.canceled, 0) <> (o.status = 'CANCELED')
+   OR COALESCE(e.refunded, 0) <> (o.status = 'REFUNDED')
+   OR COALESCE(e.payment_canceled, 0) <> (COALESCE(p.status, '') = 'CANCELED');
+
 -- [gate_tokens_within_stock] Redis 관문 토큰 <= MySQL 남은 재고 (ADR-009). SQL이 아니라 Redis와 비교한다.
 -- 판매 예정·판매 중인 드롭 목록을 뽑은 뒤, 각 드롭에 대해 redis-cli HGET 'gate:{<id>}' stock 값이 remaining_qty 이하인지 본다.
 SELECT id, remaining_qty FROM drop_event WHERE status IN ('SCHEDULED', 'OPEN');
