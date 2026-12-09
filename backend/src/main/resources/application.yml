@@ -54,7 +54,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
 
 cutline:
   order:
@@ -104,8 +104,9 @@ cutline:
       # 폴링 릴레이 (ADR-014). 여러 대가 동시에 돌아도 SKIP LOCKED로 행을 나누고 주문별 순서를 지킨다.
       # 끄면 이벤트가 아웃박스에 쌓이기만 하고, 정합성 규칙 outbox_published도 보지 않는다.
       enabled: true
-      # 주기는 5일차 이벤트 지연 측정(100ms / 500ms / 1초)으로 정한다. 지금 값은 가설이다.
-      interval-ms: 100
+      # 5일차 측정 (docs/reports/phase3-event-lag.md): 발행 지연 p95가 100ms 0.21초, 500ms 0.48초, 1초 0.91초.
+      # 100ms는 MySQL CPU가 약 1 코어·초(+12%) 더 들고 주문 지표는 같았다. 원장 지연은 소비자 쪽이 더 커서 주기로 줄지 않는다.
+      interval-ms: 500
       batch-size: 100
       # 한 메시지의 브로커 응답을 기다리는 시간. 프로듀서 delivery.timeout.ms보다 길어야 실패가 여기서 먼저 끊기지 않는다.
       send-timeout: PT10S

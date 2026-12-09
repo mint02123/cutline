@@ -8,6 +8,7 @@
 #
 # 사용: BUYERS=3000 STOCK=1000 ./run-baseline.sh [결과폴더이름]
 # 비교 실험: APP_ARGS='--cutline.order.sold-out-precheck=false' 처럼 앱 설정을 덧붙인다 (environment.txt에 기록)
+# Kafka 장애: KAFKA_PAUSE_AT_MS=2000 KAFKA_PAUSE_MS=60000 이면 오픈 2초 뒤 Kafka 컨테이너를 60초 동안 일시 정지한다 (3단계 5일차)
 # Redis 장애: REDIS_PAUSE_AT_MS=2000 REDIS_PAUSE_MS=3000 이면 오픈 2초 뒤 Redis 컨테이너를 3초 동안 일시 정지한다 (ADR-010)
 # Kafka: 기본은 KAFKA=on (3단계부터 Kafka가 같은 기계에서 돈다). KAFKA=off면 컨테이너를 멈추고 잰다 (2단계와 같은 조건).
 # 대기열 측정: SCRIPT=drop-queue.js 이면 줄 서기 → 입장 → 주문 순서로 돌고, 도착 순서와 구매 성공의 일치율(fairness.txt)을 남긴다
@@ -106,6 +107,42 @@ if [ -n "$REDIS_PAUSE_AT_MS" ]; then
   PAUSER_PID=$!
 fi
 
+# Kafka 장애 (3단계 5일차): KAFKA_PAUSE_AT_MS=2000 KAFKA_PAUSE_MS=60000 이면 오픈 2초 뒤 Kafka 컨테이너를 60초 동안 일시 정지한다.
+# 일시 정지는 연결은 살아 있는데 응답이 없는 브로커다. 릴레이는 보내지 못하고 아웃박스에 쌓이며, 주문·결제는 MySQL만 쓰므로 그대로여야 한다.
+KAFKA_PAUSE_AT_MS=${KAFKA_PAUSE_AT_MS:-}
+KAFKA_PAUSE_MS=${KAFKA_PAUSE_MS:-60000}
+if [ -n "$KAFKA_PAUSE_AT_MS" ]; then
+  WARMUP_DROP_K=$(mysql_root cutline -e "SELECT COALESCE(MAX(id), 0) FROM drop_event")
+  (
+    for _ in $(seq 1 600); do
+      OPENS=$(mysql_root cutline -e "SELECT FLOOR(UNIX_TIMESTAMP(opens_at) * 1000) FROM drop_event WHERE id > $WARMUP_DROP_K ORDER BY id LIMIT 1")
+      [ -n "$OPENS" ] && break
+      sleep 0.1
+    done
+    WAIT_MS=$((OPENS + KAFKA_PAUSE_AT_MS - $(date +%s%3N)))
+    [ "$WAIT_MS" -gt 0 ] && sleep "$(awk "BEGIN {print $WAIT_MS / 1000}")"
+    docker pause cutline-kafka >/dev/null
+    echo "paused_at_ms_after_open: $(( $(date +%s%3N) - OPENS ))" > "$OUT/kafka-pause.txt"
+    sleep "$(awk "BEGIN {print $KAFKA_PAUSE_MS / 1000}")"
+    docker unpause cutline-kafka >/dev/null
+    echo "unpaused_at_ms_after_open: $(( $(date +%s%3N) - OPENS ))" >> "$OUT/kafka-pause.txt"
+  ) &
+  KAFKA_PAUSER_PID=$!
+fi
+
+# 1초마다 미발행 아웃박스 수, 가장 오래된 미발행 이벤트의 나이, 원장 줄 수를 기록한다 (오픈 기준 ms). 원장 소비가 끝날 때까지 돈다.
+(
+  while [ ! -f "$OUT/.sampler-stop" ]; do
+    mysql_root cutline -e "
+      SELECT FLOOR(UNIX_TIMESTAMP(NOW(3)) * 1000) - COALESCE((SELECT FLOOR(UNIX_TIMESTAMP(opens_at) * 1000) FROM drop_event ORDER BY id DESC LIMIT 1), 0),
+             (SELECT COUNT(*) FROM outbox_event WHERE published_at IS NULL),
+             COALESCE((SELECT TIMESTAMPDIFF(MICROSECOND, MIN(occurred_at), UTC_TIMESTAMP(6)) DIV 1000 FROM outbox_event WHERE published_at IS NULL), 0),
+             (SELECT COUNT(*) FROM settlement_entry)" 2>/dev/null >> "$OUT/.backlog-raw" || true
+    sleep 1
+  done
+) &
+SAMPLER_PID=$!
+
 # 컨테이너별 누적 CPU 시간(초). cgroup v1(cpuacct)과 v2(cpu.stat)를 모두 읽는다. k6 실행 전후 차이가 측정 중 쓴 CPU다.
 container_cpu_seconds() {
   local id; id=$(docker inspect -f '{{.Id}}' "$1" 2>/dev/null) || { echo 0; return; }
@@ -130,6 +167,12 @@ if [ -n "${PAUSER_PID:-}" ]; then
   docker unpause cutline-redis >/dev/null 2>&1 || true
   echo "gate_skip_windows: $(grep -c 'stock gate unavailable' "$OUT/app.log" || true)" >> "$OUT/redis-pause.txt"
   cat "$OUT/redis-pause.txt"
+fi
+
+if [ -n "${KAFKA_PAUSER_PID:-}" ]; then
+  wait "$KAFKA_PAUSER_PID" || true
+  docker unpause cutline-kafka >/dev/null 2>&1 || true
+  cat "$OUT/kafka-pause.txt"
 fi
 
 if [ "$SCRIPT" = "drop-queue.js" ]; then
@@ -161,10 +204,10 @@ mysql_root -e "
          LEFT(REPLACE(DIGEST_TEXT, '\n', ' '), 140)
   FROM performance_schema.events_statements_summary_by_digest
   WHERE SCHEMA_NAME = 'cutline' ORDER BY SUM_TIMER_WAIT DESC LIMIT 12" > "$OUT/statement-digest.tsv"
-# 아웃박스 릴레이가 밀린 이벤트를 다 보낼 때까지 기다린다 (최대 30초). 체커 규칙 outbox_published는 미발행 행이 없어야 통과한다.
+# 아웃박스 릴레이가 밀린 이벤트를 다 보낼 때까지 기다린다 (최대 60초). 체커 규칙 outbox_published는 미발행 행이 없어야 통과한다.
 DRAIN_START=$(date +%s%3N)
 # 릴레이를 끈 비교 측정에서는 기다려도 줄지 않으므로 건너뛴다.
-case "${APP_ARGS:-}" in *outbox.relay.enabled=false*) DRAIN_TRIES=1 ;; *) DRAIN_TRIES=60 ;; esac
+case "${APP_ARGS:-}" in *outbox.relay.enabled=false*) DRAIN_TRIES=1 ;; *) DRAIN_TRIES=120 ;; esac
 for _ in $(seq 1 "$DRAIN_TRIES"); do
   UNPUBLISHED=$(mysql_root cutline -e "SELECT COUNT(*) FROM outbox_event WHERE published_at IS NULL" 2>/dev/null || echo 0)
   [ "${UNPUBLISHED:-0}" = "0" ] && break
@@ -180,9 +223,9 @@ mysql_root cutline -e "
       '{printf "published: %s\navg_publish_lag_ms: %s\nmax_publish_lag_ms: %s\nunpublished_after_wait: %s\ndrain_wait_ms: %s\n", $1, $2, $3, u, w}' \
   > "$OUT/outbox-relay.txt" || true
 cat "$OUT/outbox-relay.txt" 2>/dev/null || true
-# 원장 소비자가 따라잡을 때까지 정합성 체커를 다시 돌린다 (최대 30초). ledger_matches_payments는 소비가 끝나야 통과한다.
+# 원장 소비자가 따라잡을 때까지 정합성 체커를 다시 돌린다 (최대 60초). ledger_matches_payments는 소비가 끝나야 통과한다.
 LEDGER_START=$(date +%s%3N)
-for _ in $(seq 1 30); do
+for _ in $(seq 1 60); do
   curl -s localhost:8080/internal/consistency > "$OUT/consistency.json"
   grep -q '"consistent":true' "$OUT/consistency.json" && break
   sleep 1
@@ -197,6 +240,23 @@ mysql_root cutline -e "
   | awk -v w="$(( $(date +%s%3N) - LEDGER_START ))" 'BEGIN {print "type\tcount\tgross\tfee\tpayout\tavg_lag_ms\tmax_lag_ms"} {print} END {print "# consistency_wait_ms: " w}' \
   > "$OUT/ledger.tsv" || true
 cat "$OUT/ledger.tsv" 2>/dev/null || true
+touch "$OUT/.sampler-stop"; wait "$SAMPLER_PID" 2>/dev/null || true; rm -f "$OUT/.sampler-stop"
+{ printf "ms_after_open\tunpublished\toldest_unpublished_age_ms\tledger_entries\n"; cat "$OUT/.backlog-raw" 2>/dev/null; } > "$OUT/outbox-backlog.tsv"
+rm -f "$OUT/.backlog-raw"
+# 이벤트별 지연 (측정 대상 드롭): 발생 → 발행 표시, 발생 → 원장 반영(OrderPaid만). p50·p95·p99·최대를 낸다.
+mysql_root cutline -e "
+  SELECT TIMESTAMPDIFF(MICROSECOND, e.occurred_at, e.published_at) / 1000,
+         COALESCE(TIMESTAMPDIFF(MICROSECOND, s.occurred_at, s.created_at) / 1000, '')
+  FROM outbox_event e JOIN orders o ON o.id = e.aggregate_id AND e.aggregate_type = 'order'
+  LEFT JOIN settlement_entry s ON s.event_id = e.event_id
+  WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) AND e.published_at IS NOT NULL" 2>/dev/null > "$OUT/.lags" || true
+pct() { sort -n | awk '{v[NR]=$1} END {if (NR==0) {print "n=0"; exit} printf "n=%d p50=%.0f p95=%.0f p99=%.0f max=%.0f\n", NR, v[int(NR*0.50)+(NR*0.50>int(NR*0.50))], v[int(NR*0.95)+(NR*0.95>int(NR*0.95))], v[int(NR*0.99)+(NR*0.99>int(NR*0.99))], v[NR]}'; }
+{
+  echo "publish_lag_ms $(cut -f1 "$OUT/.lags" | grep -v '^$' | pct)"
+  echo "ledger_lag_ms $(cut -f2 "$OUT/.lags" | grep -v '^$' | pct)"
+} > "$OUT/event-lag.txt"
+rm -f "$OUT/.lags"
+cat "$OUT/event-lag.txt"
 # 측정 대상 드롭의 아웃박스 이벤트 수 (3단계). 상태 전이마다 1건이어야 한다 (체커 규칙 order_events_recorded).
 mysql_root cutline -e "
   SELECT e.event_type, COUNT(*) FROM outbox_event e JOIN orders o ON o.id = e.aggregate_id AND e.aggregate_type = 'order'
@@ -238,6 +298,9 @@ cat "$OUT/sellout.txt"
   echo "stock: $STOCK"
   echo "script: $SCRIPT"
   echo "app_args: ${QUEUE_ARGS:+$QUEUE_ARGS }${APP_ARGS:-(none)}"
+  if [ -n "$KAFKA_PAUSE_AT_MS" ]; then
+    echo "kafka_pause: at ${KAFKA_PAUSE_AT_MS}ms after open for ${KAFKA_PAUSE_MS}ms"
+  fi
   if [ -n "$REDIS_PAUSE_AT_MS" ]; then
     echo "redis_pause: at ${REDIS_PAUSE_AT_MS}ms after open for ${REDIS_PAUSE_MS}ms"
   else
