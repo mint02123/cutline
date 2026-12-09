@@ -1,0 +1,2 @@
+paused_at_ms_after_open: 2058
+unpaused_at_ms_after_open: 62100

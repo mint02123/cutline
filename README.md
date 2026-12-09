@@ -128,3 +128,4 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [3단계 2일차: 아웃박스 기록 비용](docs/reports/phase3-outbox-cost.md)
 - [3단계 3일차: 폴링 릴레이 (순서 버그, 발행 지연)](docs/reports/phase3-relay.md)
 - [3단계 4일차: 소비자 멱등과 정산 원장](docs/reports/phase3-ledger.md)
+- [3단계 5일차: 이벤트 지연과 Kafka 60초 다운 (스케줄러 스레드 공유 문제)](docs/reports/phase3-event-lag.md)
