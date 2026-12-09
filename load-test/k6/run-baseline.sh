@@ -180,7 +180,23 @@ mysql_root cutline -e "
       '{printf "published: %s\navg_publish_lag_ms: %s\nmax_publish_lag_ms: %s\nunpublished_after_wait: %s\ndrain_wait_ms: %s\n", $1, $2, $3, u, w}' \
   > "$OUT/outbox-relay.txt" || true
 cat "$OUT/outbox-relay.txt" 2>/dev/null || true
-curl -s localhost:8080/internal/consistency > "$OUT/consistency.json"
+# 원장 소비자가 따라잡을 때까지 정합성 체커를 다시 돌린다 (최대 30초). ledger_matches_payments는 소비가 끝나야 통과한다.
+LEDGER_START=$(date +%s%3N)
+for _ in $(seq 1 30); do
+  curl -s localhost:8080/internal/consistency > "$OUT/consistency.json"
+  grep -q '"consistent":true' "$OUT/consistency.json" && break
+  sleep 1
+done
+# 원장 (3단계 4일차): 종류별 줄 수와 금액 합, 이벤트 발생부터 원장 반영까지의 평균·최대 (측정 대상 드롭)
+mysql_root cutline -e "
+  SELECT e.entry_type, COUNT(*), SUM(e.gross_amount), SUM(e.fee_amount), SUM(e.payout_amount),
+         ROUND(AVG(TIMESTAMPDIFF(MICROSECOND, e.occurred_at, e.created_at)) / 1000),
+         ROUND(MAX(TIMESTAMPDIFF(MICROSECOND, e.occurred_at, e.created_at)) / 1000)
+  FROM settlement_entry e JOIN orders o ON o.id = e.order_id
+  WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) GROUP BY e.entry_type" 2>/dev/null \
+  | awk -v w="$(( $(date +%s%3N) - LEDGER_START ))" 'BEGIN {print "type\tcount\tgross\tfee\tpayout\tavg_lag_ms\tmax_lag_ms"} {print} END {print "# consistency_wait_ms: " w}' \
+  > "$OUT/ledger.tsv" || true
+cat "$OUT/ledger.tsv" 2>/dev/null || true
 # 측정 대상 드롭의 아웃박스 이벤트 수 (3단계). 상태 전이마다 1건이어야 한다 (체커 규칙 order_events_recorded).
 mysql_root cutline -e "
   SELECT e.event_type, COUNT(*) FROM outbox_event e JOIN orders o ON o.id = e.aggregate_id AND e.aggregate_type = 'order'
