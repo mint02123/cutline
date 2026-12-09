@@ -9,7 +9,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 
 /**
- * 실제 MySQL·Redis(Testcontainers) + 고정 시계로 돌리는 통합 테스트.
+ * 실제 MySQL·Redis·Kafka(Testcontainers) + 고정 시계로 돌리는 통합 테스트.
  * 스케줄러는 꺼 두고, 테스트가 필요한 작업을 직접 호출한다.
  */
 @Target(ElementType.TYPE)
@@ -23,6 +23,6 @@ import org.springframework.context.annotation.Import;
         // 대기열 테스트는 계산하기 쉬운 초당 200명(0.1초에 20명)으로 고정한다. 운영 기본값은 측정으로 정한 100이다.
         "cutline.queue.admit-per-second=200"})
 @AutoConfigureMockMvc
-@Import({MySqlTestContainer.class, RedisTestContainer.class, TestClockConfig.class})
+@Import({MySqlTestContainer.class, RedisTestContainer.class, KafkaTestContainer.class, TestClockConfig.class})
 public @interface IntegrationTest {
 }

@@ -36,5 +36,35 @@ services:
       timeout: 3s
       retries: 20
 
+  kafka:
+    image: apache/kafka:4.1.1
+    container_name: cutline-kafka
+    # 주문·결제 이벤트 (3단계, 아웃박스 릴레이가 발행). KRaft 단일 브로커: 컨트롤러와 브로커를 한 프로세스에서 돌린다.
+    # 5단계 EKS에서는 Strimzi로 3대를 운영한다. 여기서는 로컬 개발과 같은 기계 측정용이라 복제 계수 1.
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # 같은 기계에서 앱·MySQL·Redis·k6와 함께 돌므로 힙을 작게 고정한다 (측정 환경 기록에 남김).
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "9092:9092"
+    healthcheck:
+      # 포트만 본다. kafka-broker-api-versions.sh는 검사마다 JVM을 새로 띄워 CPU 1.5코어를 잠깐씩 써서,
+      # 같은 기계 측정에서 주문 p95를 흔들었다 (docs/reports/phase3-baseline.md). 준비 여부는 run-baseline.sh가 한 번만 확인한다.
+      test: ["CMD", "nc", "-z", "localhost", "9092"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
 volumes:
   mysql-data:

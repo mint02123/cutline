@@ -9,6 +9,7 @@
 # 사용: BUYERS=3000 STOCK=1000 ./run-baseline.sh [결과폴더이름]
 # 비교 실험: APP_ARGS='--cutline.order.sold-out-precheck=false' 처럼 앱 설정을 덧붙인다 (environment.txt에 기록)
 # Redis 장애: REDIS_PAUSE_AT_MS=2000 REDIS_PAUSE_MS=3000 이면 오픈 2초 뒤 Redis 컨테이너를 3초 동안 일시 정지한다 (ADR-010)
+# Kafka: 기본은 KAFKA=on (3단계부터 Kafka가 같은 기계에서 돈다). KAFKA=off면 컨테이너를 멈추고 잰다 (2단계와 같은 조건).
 # 대기열 측정: SCRIPT=drop-queue.js 이면 줄 서기 → 입장 → 주문 순서로 돌고, 도착 순서와 구매 성공의 일치율(fairness.txt)을 남긴다
 # 필요: docker compose, k6, Java 21, ./gradlew bootJar 로 만든 jar
 set -euo pipefail
@@ -21,6 +22,7 @@ BUYERS=${BUYERS:-3000}
 STOCK=${STOCK:-1000}
 HIKARI_MAX=${HIKARI_MAX:-10}
 SCRIPT=${SCRIPT:-drop-rush.js}
+KAFKA=${KAFKA:-on}
 # drop-rush.js는 대기열 없이 주문 API로 바로 간다 (2-1, 2-2 측정과 같은 조건). drop-queue.js는 입장 토큰을 받아 주문한다.
 if [ "$SCRIPT" = "drop-rush.js" ]; then QUEUE_ARGS=--cutline.queue.enforce-admission=false; else QUEUE_ARGS=; fi
 JAR=$(ls "$ROOT"/backend/build/libs/cutline-backend-*-SNAPSHOT.jar | grep -v plain | head -1)
@@ -32,6 +34,21 @@ echo "== reset database"
 mysql_root -e "DROP DATABASE IF EXISTS cutline; CREATE DATABASE cutline; GRANT ALL ON cutline.* TO 'cutline'@'%';"
 # DB를 새로 만들면 드롭 id가 1부터 다시 시작하므로, 이전 측정의 관문 키(gate:{dropId})도 지운다.
 docker exec cutline-redis redis-cli FLUSHALL >/dev/null
+
+if [ "$KAFKA" = "on" ]; then
+  echo "== kafka on (fresh topic)"
+  docker start cutline-kafka >/dev/null
+  for _ in $(seq 1 60); do
+    docker exec cutline-kafka /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1 && break
+    sleep 1
+  done
+  # 이전 측정의 이벤트가 남지 않게 토픽을 지운다. 앱이 뜰 때 다시 만든다 (EventTopicConfig).
+  docker exec cutline-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
+    --delete --if-exists --topic cutline.order-events >/dev/null 2>&1 || true
+else
+  echo "== kafka off"
+  docker stop cutline-kafka >/dev/null 2>&1 || true
+fi
 
 echo "== start backend (hikari max=$HIKARI_MAX)"
 java -Xms1g -Xmx1g -jar "$JAR" \
@@ -89,6 +106,20 @@ if [ -n "$REDIS_PAUSE_AT_MS" ]; then
   PAUSER_PID=$!
 fi
 
+# 컨테이너별 누적 CPU 시간(초). cgroup v1(cpuacct)과 v2(cpu.stat)를 모두 읽는다. k6 실행 전후 차이가 측정 중 쓴 CPU다.
+container_cpu_seconds() {
+  local id; id=$(docker inspect -f '{{.Id}}' "$1" 2>/dev/null) || { echo 0; return; }
+  if [ -r "/sys/fs/cgroup/cpuacct/docker/$id/cpuacct.usage" ]; then
+    awk '{printf "%.2f", $1 / 1e9}' "/sys/fs/cgroup/cpuacct/docker/$id/cpuacct.usage"
+  else
+    local f; f=$(ls /sys/fs/cgroup/system.slice/docker-"$id".scope/cpu.stat /sys/fs/cgroup/docker/"$id"/cpu.stat 2>/dev/null | head -1)
+    [ -n "$f" ] && awk '/usage_usec/ {printf "%.2f", $2 / 1e6}' "$f" || echo 0
+  fi
+}
+CPU_CONTAINERS="cutline-mysql cutline-redis cutline-kafka"
+for c in $CPU_CONTAINERS; do echo "$c $(container_cpu_seconds "$c")"; done > "$OUT/.cpu-before"
+K6_START=$(date +%s%3N)
+
 echo "== run k6"
 k6 run --quiet -e BUYERS="$BUYERS" -e STOCK="$STOCK" -e SUMMARY_OUT="$OUT/k6-summary.json" \
   "$SCRIPT" 2>&1 | tee "$OUT/k6-output.txt" \
@@ -109,6 +140,19 @@ if [ "$SCRIPT" = "drop-queue.js" ]; then
     > "$OUT/fairness.txt"
   cat "$OUT/fairness.txt"
 fi
+
+# k6 실행 동안 컨테이너가 쓴 CPU (코어·초, 평균 코어 수). 같은 4 vCPU를 나눠 쓰는 다른 프로세스의 몫을 남긴다.
+K6_SECONDS=$(awk "BEGIN {print ($(date +%s%3N) - $K6_START) / 1000}")
+{
+  printf "container\tcpu_seconds\tavg_cores (k6 %.1fs)\n" "$K6_SECONDS"
+  for c in $CPU_CONTAINERS; do
+    before=$(awk -v c="$c" '$1 == c {print $2}' "$OUT/.cpu-before")
+    after=$(container_cpu_seconds "$c")
+    awk -v c="$c" -v b="$before" -v a="$after" -v t="$K6_SECONDS" 'BEGIN {printf "%s\t%.1f\t%.2f\n", c, a - b, (a - b) / t}'
+  done
+} > "$OUT/container-cpu.tsv"
+rm -f "$OUT/.cpu-before"
+cat "$OUT/container-cpu.tsv"
 
 lock_metrics > "$OUT/mysql-status-after.tsv"
 # 문장별 실행 횟수, 평균·최대 시간(ms), 잠금 대기 합계(ms). 핫 로우를 쥔 동안 무엇이 실행되는지 본다.
@@ -144,6 +188,11 @@ cat "$OUT/sellout.txt"
   echo "mysql: $(mysql_root -e 'SELECT @@version')"
   echo "redis: $(docker exec cutline-redis redis-server --version | cut -d' ' -f3)"
   echo "innodb_buffer_pool_mb: $(mysql_root -e 'SELECT @@innodb_buffer_pool_size DIV 1048576')"
+  if [ "$KAFKA" = "on" ]; then
+    echo "kafka: $(docker inspect --format '{{.Config.Image}}' cutline-kafka) (KRaft single broker, heap 512m)"
+  else
+    echo "kafka: (stopped)"
+  fi
   echo "hikari_max_pool: $HIKARI_MAX"
   echo "tomcat_max_threads: 200 (default)"
   echo "buyers: $BUYERS"
@@ -156,7 +205,7 @@ cat "$OUT/sellout.txt"
     echo "redis_pause: (none)"
   fi
   echo "git_commit: $(git -C "$ROOT" rev-parse --short HEAD)$(git -C "$ROOT" diff --quiet -- backend || echo "-dirty")"
-  echo "topology: k6, backend, MySQL, Redis all on one host (docker for MySQL and Redis)"
+  echo "topology: k6, backend, MySQL, Redis$( [ "$KAFKA" = "on" ] && echo ", Kafka") all on one host (docker for MySQL, Redis, Kafka)"
 } > "$OUT/environment.txt"
 
 echo "== results in $OUT"

@@ -22,8 +22,12 @@ BUYERS=3000 STOCK=1000 ./run-baseline.sh b3000-s1000-pool10
 | `APP_ARGS` | 없음 | 앱에 덧붙일 설정 (예: `--cutline.order.sold-out-precheck=false`). `environment.txt`에 기록된다 |
 | `REDIS_PAUSE_AT_MS` | 없음 | 정하면 오픈 뒤 이 시각에 Redis 컨테이너를 일시 정지한다 (`docker pause`, ADR-010). `redis-pause.txt`에 실제 정지 시각과 관문 건너뛰기 횟수를 남긴다 |
 | `REDIS_PAUSE_MS` | 3000 | Redis 일시 정지 시간 |
+| `KAFKA` | on | `on`이면 Kafka 컨테이너를 켜고 이벤트 토픽을 비운 뒤 잰다 (3단계부터). `off`면 컨테이너를 멈춘다 (2단계와 같은 조건) |
 | `PAY_RATIO` | 0.8 | 주문 성공 후 결제 비율 (k6 `-e`로 전달) |
 | `ARRIVAL_MS` | 1000 | 오픈 시각 전후 도착 폭 (k6 `-e`로 전달) |
+
+측정이 끝나면 `container-cpu.tsv`에 k6가 도는 동안 MySQL·Redis·Kafka 컨테이너가 쓴 CPU(코어·초, 평균 코어 수)를 남긴다.
+k6·앱과 같은 4 vCPU를 나눠 쓰는 몫을 보기 위해서다.
 
 `drop-rush.js`는 대기열을 거치지 않으므로 `run-baseline.sh`가 앱을 `--cutline.queue.enforce-admission=false`로 띄운다
 (주문 API가 입장 토큰을 요구하지 않음). 2-1, 2-2 측정과 같은 조건이다.
