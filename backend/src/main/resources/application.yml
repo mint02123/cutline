@@ -38,6 +38,11 @@ spring:
       acks: all
       properties:
         enable.idempotence: true
+        # Kafka가 죽었을 때 릴레이가 행 잠금을 오래 쥐지 않게 짧게 둔다 (기본 2분). 실패한 행은 다음 주기에 다시 보낸다.
+        delivery.timeout.ms: 8000
+        request.timeout.ms: 3000
+        max.block.ms: 3000
+        linger.ms: 5
     consumer:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
@@ -95,6 +100,15 @@ cutline:
   outbox:
     # 상태 변경 트랜잭션 안에서 outbox_event를 쓴다 (설계 3-2). 끄는 것은 아웃박스 비용 비교 측정용이다.
     enabled: true
+    relay:
+      # 폴링 릴레이 (ADR-014). 여러 대가 동시에 돌아도 SKIP LOCKED로 행을 나누고 주문별 순서를 지킨다.
+      # 끄면 이벤트가 아웃박스에 쌓이기만 하고, 정합성 규칙 outbox_published도 보지 않는다.
+      enabled: true
+      # 주기는 5일차 이벤트 지연 측정(100ms / 500ms / 1초)으로 정한다. 지금 값은 가설이다.
+      interval-ms: 100
+      batch-size: 100
+      # 한 메시지의 브로커 응답을 기다리는 시간. 프로듀서 delivery.timeout.ms보다 길어야 실패가 여기서 먼저 끊기지 않는다.
+      send-timeout: PT10S
   events:
     # 주문·결제 이벤트 토픽 (설계 3-2). 키 = 주문 ID.
     topic: cutline.order-events

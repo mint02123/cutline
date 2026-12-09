@@ -4,6 +4,7 @@ import com.cutline.order.GateResync;
 import com.cutline.order.GateUnavailableException;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -97,14 +98,34 @@ public class ConsistencyChecker {
             "Redis 관문 토큰 <= MySQL 남은 재고 (판매 예정·판매 중인 드롭)",
             "redis-cli HGET gate:{<dropId>} stock 와 drop_event.remaining_qty 비교");
 
-    public static final int RULE_COUNT = RULES.size() + 1;
+    /**
+     * 트래픽이 멈추고 릴레이가 한 주기 돈 뒤에는 미발행 행이 없어야 한다 (설계 3-2). 릴레이를 끈 설정에서는 쌓이는 것이 정상이므로 보지 않는다.
+     * 남아 있으면 릴레이가 멈췄거나 Kafka에 보내지 못하고 있다는 뜻이다(이벤트는 사라지지 않고 늦어진다).
+     */
+    public static final Rule OUTBOX_RULE = new Rule("outbox_published",
+            "트래픽이 멈춘 뒤 미발행 아웃박스 이벤트가 없다 (릴레이가 켜진 경우)",
+            """
+            SELECT CONCAT('outbox ', id, ' order ', aggregate_id, ' ', event_type, ': unpublished since ', occurred_at)
+            FROM outbox_event WHERE published_at IS NULL ORDER BY id LIMIT 20""");
+
+    public static final int RULE_COUNT = RULES.size() + 2;
 
     private final JdbcTemplate jdbc;
     private final GateResync gate;
+    private final boolean relayEnabled;
 
-    ConsistencyChecker(JdbcTemplate jdbc, GateResync gate) {
+    ConsistencyChecker(JdbcTemplate jdbc, GateResync gate,
+                       @Value("${cutline.outbox.relay.enabled:true}") boolean relayEnabled) {
         this.jdbc = jdbc;
         this.gate = gate;
+        this.relayEnabled = relayEnabled;
+    }
+
+    /** {@link #OUTBOX_RULE}만 돌린다. 릴레이를 끈 통합 테스트에서 릴레이를 직접 부른 뒤 확인할 때 쓴다. */
+    public List<Violation> checkOutboxPublished() {
+        return jdbc.queryForList(OUTBOX_RULE.sql(), String.class).stream()
+                .map(detail -> new Violation(OUTBOX_RULE.name(), detail))
+                .toList();
     }
 
     public List<Violation> check() {
@@ -113,6 +134,9 @@ public class ConsistencyChecker {
             for (String detail : jdbc.queryForList(rule.sql(), String.class)) {
                 violations.add(new Violation(rule.name(), detail));
             }
+        }
+        if (relayEnabled) {
+            violations.addAll(checkOutboxPublished());
         }
         try {
             gate.tokensAboveStock().forEach(detail -> violations.add(new Violation(GATE_RULE.name(), detail)));

@@ -102,6 +102,7 @@ class ConsistencyCheckerTest {
         String doc = java.nio.file.Files.readString(java.nio.file.Path.of("../docs/consistency-checks.sql"));
         assertThat(ConsistencyChecker.RULES).allMatch(rule -> doc.contains("[" + rule.name() + "]"));
         assertThat(doc).contains("[" + ConsistencyChecker.GATE_RULE.name() + "]");
+        assertThat(doc).contains("[" + ConsistencyChecker.OUTBOX_RULE.name() + "]");
     }
 
     private java.util.List<String> rules() {
