@@ -23,7 +23,10 @@ import org.springframework.context.annotation.Import;
         // 대기열 테스트는 계산하기 쉬운 초당 200명(0.1초에 20명)으로 고정한다. 운영 기본값은 측정으로 정한 100이다.
         "cutline.queue.admit-per-second=200",
         // 릴레이 스케줄러가 없으므로 미발행 행이 남는 것이 정상이다. 릴레이 테스트는 publishBatch()를 직접 부르고 규칙을 따로 본다.
-        "cutline.outbox.relay.enabled=false"})
+        "cutline.outbox.relay.enabled=false",
+        // 원장 소비자도 끈다. 테스트끼리 같은 토픽을 쓰므로 다른 테스트의 이벤트를 소비하지 않게 한다.
+        // 원장 테스트는 LedgerRecorder를 직접 부르거나, 자기 토픽으로 소비자를 켠다 (LedgerConsumerTest).
+        "cutline.settlement.ledger.enabled=false"})
 @AutoConfigureMockMvc
 @Import({MySqlTestContainer.class, RedisTestContainer.class, KafkaTestContainer.class, TestClockConfig.class})
 public @interface IntegrationTest {

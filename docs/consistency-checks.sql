@@ -63,6 +63,21 @@ WHERE COALESCE(e.placed, 0) <> 1
 SELECT CONCAT('outbox ', id, ' order ', aggregate_id, ' ', event_type, ': unpublished since ', occurred_at)
 FROM outbox_event WHERE published_at IS NULL ORDER BY id LIMIT 20;
 
+-- [ledger_matches_payments] 결제 완료 주문마다 SALE 1줄, 환불된 결제마다 REFUND 1줄, 금액 합이 주문과 같다 (원장 소비자가 따라잡은 뒤).
+SELECT CONCAT('order ', o.id, ' (', o.status, ', payment ', COALESCE(p.status, 'none'), '): sale=', COALESCE(s.sale, 0),
+              ' refund=', COALESCE(s.refund, 0), ' gross=', COALESCE(s.gross, 0), ' amount=', o.amount)
+FROM orders o
+LEFT JOIN payment p ON p.order_id = o.id
+LEFT JOIN (SELECT order_id, SUM(entry_type = 'SALE') AS sale, SUM(entry_type = 'REFUND') AS refund,
+                  SUM(gross_amount) AS gross
+           FROM settlement_entry GROUP BY order_id) s ON s.order_id = o.id
+WHERE COALESCE(s.sale, 0) <> (o.status IN ('PAID', 'REFUNDED'))
+   OR COALESCE(s.refund, 0) <> (o.status = 'REFUNDED' AND COALESCE(p.status, '') = 'CANCELED')
+   OR COALESCE(s.gross, 0) <> IF(o.status = 'PAID' OR (o.status = 'REFUNDED' AND COALESCE(p.status, '') <> 'CANCELED'), o.amount, 0)
+UNION ALL
+SELECT CONCAT('settlement_entry ', e.id, ': order ', e.order_id, ' does not exist')
+FROM settlement_entry e LEFT JOIN orders o ON o.id = e.order_id WHERE o.id IS NULL;
+
 -- [gate_tokens_within_stock] Redis 관문 토큰 <= MySQL 남은 재고 (ADR-009). SQL이 아니라 Redis와 비교한다.
 -- 판매 예정·판매 중인 드롭 목록을 뽑은 뒤, 각 드롭에 대해 redis-cli HGET 'gate:{<id>}' stock 값이 remaining_qty 이하인지 본다.
 SELECT id, remaining_qty FROM drop_event WHERE status IN ('SCHEDULED', 'OPEN');

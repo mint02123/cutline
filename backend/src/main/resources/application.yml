@@ -109,6 +109,15 @@ cutline:
       batch-size: 100
       # 한 메시지의 브로커 응답을 기다리는 시간. 프로듀서 delivery.timeout.ms보다 길어야 실패가 여기서 먼저 끊기지 않는다.
       send-timeout: PT10S
+  settlement:
+    ledger:
+      # 주문 이벤트를 소비해 정산 원장을 쌓는다 (설계 3-3). 끄면 정합성 규칙 ledger_matches_payments도 보지 않는다.
+      enabled: true
+      # 파티션 6개를 나눠 읽을 소비자 스레드 수. 한 주문의 이벤트는 한 파티션이라 늘려도 주문 안 순서는 그대로다.
+      concurrency: 1
+      retry:
+        # 처리 실패를 다시 시도하는 총 시간. 넘으면 <토픽>.DLT로 옮긴다.
+        max-elapsed: PT30S
   events:
     # 주문·결제 이벤트 토픽 (설계 3-2). 키 = 주문 ID.
     topic: cutline.order-events

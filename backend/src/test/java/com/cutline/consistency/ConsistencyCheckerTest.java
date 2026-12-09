@@ -103,6 +103,7 @@ class ConsistencyCheckerTest {
         assertThat(ConsistencyChecker.RULES).allMatch(rule -> doc.contains("[" + rule.name() + "]"));
         assertThat(doc).contains("[" + ConsistencyChecker.GATE_RULE.name() + "]");
         assertThat(doc).contains("[" + ConsistencyChecker.OUTBOX_RULE.name() + "]");
+        assertThat(doc).contains("[" + ConsistencyChecker.LEDGER_RULE.name() + "]");
     }
 
     private java.util.List<String> rules() {

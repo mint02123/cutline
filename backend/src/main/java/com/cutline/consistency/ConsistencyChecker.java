@@ -108,17 +108,52 @@ public class ConsistencyChecker {
             SELECT CONCAT('outbox ', id, ' order ', aggregate_id, ' ', event_type, ': unpublished since ', occurred_at)
             FROM outbox_event WHERE published_at IS NULL ORDER BY id LIMIT 20""");
 
-    public static final int RULE_COUNT = RULES.size() + 2;
+    /**
+     * 정산 원장이 주문·결제 상태와 맞는다 (설계 3-3). 결제 완료였던 주문(PAID, REFUNDED)마다 SALE 1줄, 그중 PG 취소까지 끝난 주문마다
+     * REFUND 1줄, 그 밖에는 0줄이고 금액 합이 맞는다. 소비자가 따라잡은 뒤에 본다. 소비자를 끈 설정에서는 보지 않는다.
+     */
+    public static final Rule LEDGER_RULE = new Rule("ledger_matches_payments",
+            "결제 완료 주문마다 SALE 1줄, 환불된 결제마다 REFUND 1줄, 금액 합이 주문과 같다 (원장 소비자가 켜진 경우)",
+            """
+            SELECT CONCAT('order ', o.id, ' (', o.status, ', payment ', COALESCE(p.status, 'none'), '): sale=', COALESCE(s.sale, 0),
+                          ' refund=', COALESCE(s.refund, 0), ' gross=', COALESCE(s.gross, 0), ' amount=', o.amount)
+            FROM orders o
+            LEFT JOIN payment p ON p.order_id = o.id
+            LEFT JOIN (SELECT order_id, SUM(entry_type = 'SALE') AS sale, SUM(entry_type = 'REFUND') AS refund,
+                              SUM(gross_amount) AS gross
+                       FROM settlement_entry GROUP BY order_id) s ON s.order_id = o.id
+            WHERE COALESCE(s.sale, 0) <> (o.status IN ('PAID', 'REFUNDED'))
+               OR COALESCE(s.refund, 0) <> (o.status = 'REFUNDED' AND COALESCE(p.status, '') = 'CANCELED')
+               OR COALESCE(s.gross, 0) <> IF(o.status = 'PAID' OR (o.status = 'REFUNDED' AND COALESCE(p.status, '') <> 'CANCELED'), o.amount, 0)
+            UNION ALL
+            SELECT CONCAT('settlement_entry ', e.id, ': order ', e.order_id, ' does not exist')
+            FROM settlement_entry e LEFT JOIN orders o ON o.id = e.order_id WHERE o.id IS NULL""");
+
+    public static final int RULE_COUNT = RULES.size() + 3;
 
     private final JdbcTemplate jdbc;
     private final GateResync gate;
     private final boolean relayEnabled;
+    private final boolean ledgerEnabled;
 
     ConsistencyChecker(JdbcTemplate jdbc, GateResync gate,
-                       @Value("${cutline.outbox.relay.enabled:true}") boolean relayEnabled) {
+                       @Value("${cutline.outbox.relay.enabled:true}") boolean relayEnabled,
+                       @Value("${cutline.settlement.ledger.enabled:true}") boolean ledgerEnabled) {
         this.jdbc = jdbc;
         this.gate = gate;
         this.relayEnabled = relayEnabled;
+        this.ledgerEnabled = ledgerEnabled;
+    }
+
+    /** {@link #LEDGER_RULE}만 돌린다. 원장 소비자를 끈 통합 테스트에서 원장을 직접 쌓은 뒤 확인할 때 쓴다. */
+    public List<Violation> checkLedger() {
+        return run(LEDGER_RULE);
+    }
+
+    private List<Violation> run(Rule rule) {
+        return jdbc.queryForList(rule.sql(), String.class).stream()
+                .map(detail -> new Violation(rule.name(), detail))
+                .toList();
     }
 
     /** {@link #OUTBOX_RULE}만 돌린다. 릴레이를 끈 통합 테스트에서 릴레이를 직접 부른 뒤 확인할 때 쓴다. */
@@ -137,6 +172,9 @@ public class ConsistencyChecker {
         }
         if (relayEnabled) {
             violations.addAll(checkOutboxPublished());
+        }
+        if (ledgerEnabled) {
+            violations.addAll(checkLedger());
         }
         try {
             gate.tokensAboveStock().forEach(detail -> violations.add(new Violation(GATE_RULE.name(), detail)));
