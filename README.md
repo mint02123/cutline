@@ -14,7 +14,7 @@
 | 단계 | 내용 | 상태 |
 | --- | --- | --- |
 | 1 | 도메인 코어 (MySQL만으로 정합성 증명, 기준선 측정) | **완료** |
-| 2 | 대기열과 성능 개선 (Redis) | 진행 중 |
+| 2 | 대기열과 성능 개선 (Redis) | **완료** |
 | 3 | 결제 안정성과 정산 (PG, Kafka, Spring Batch) | 예정 |
 | 4 | 프론트엔드 (Next.js) | 예정 |
 | 5 | 클라우드 인프라 (Terraform, EKS, ArgoCD, 관측) | 예정 |
@@ -38,20 +38,28 @@ MySQL 하나만으로 드롭 오픈을 받아 낸 기준선입니다. 자세한 
 
 측정 환경(4 vCPU 한 대에 k6·앱·MySQL 동거)과 원자료는 `load-test/results/`에 함께 있습니다. 이 수치는 같은 환경에서 전후를 비교하는 용도입니다.
 
-## 2단계 대기열 측정
-같은 환경에서 대기열(ADR-012)을 넣고 3,000명이 재고 1,000개에 몰린 결과입니다 (3회 중앙값). 자세한 내용은 [2-3 대기열 측정](docs/reports/phase2-queue.md)에 있습니다.
+## 2단계 결과 한눈에 보기
+같은 환경에서 품절 선판정 → Redis 관문 → 대기열을 차례로 넣었습니다. 목표 대비 정리와 남은 한계는 [2단계 종합](docs/reports/phase2-summary.md)에 있습니다.
 
-| | 주문 성공 p95 | 결제 p95 | 품절을 알기까지 p95 | 매진까지 | 5xx | 정합성 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 대기열 없음 (2-2 관문만) | 5.74초 | 2.53초 | 1.01초 | 6.42초 | 0 | 통과 |
-| 대기열, 입장 100명/초 | 0.46초 | 0.17초 | 15.74초 | 11.41초 | 0 | 통과 |
+| 구매자 3,000명, 재고 1,000개 | 1단계 기준선 | 2단계 최종 (대기열, 입장 100명/초) | 2단계 목표 |
+| --- | --- | --- | --- |
+| 주문 성공 p95 (입장 후부터) | 4.93초 | **0.46초** | 1초 이하 |
+| 결제 p95 | 5.49초 | **0.17초** | 500ms 이하 |
+| 품절 응답 p95 | 7.26초 | 관문 0.94초 / 대기열에서는 매진 안내까지 15.74초 | 100ms 이하 (미달) |
+| 매진까지 | 5.19초 | 11.41초 | 1차 목표 아님 |
+| 5xx, 초과판매·중복결제 | 0 | 0 (Redis 3초 정지 중에도) | 0 |
+
+- **산 사람의 대기를 멈춘 화면에서 "내 앞에 N명" 화면으로 옮겼습니다.** 서버가 요청을 쥐고 기다리지 않고 순번을 주고 돌려보내며, 입장 속도는 측정으로 정했습니다 (ADR-012).
+- **병목을 하나 풀 때마다 줄이 어디로 옮겨 가는지 쟀습니다.** Redis 관문으로 품절자를 MySQL 앞에서 돌려보냈지만, 줄이 Tomcat 스레드 앞으로 옮겨 가서 가상 스레드를 켜고서야 품절 응답이 빨라졌습니다 (ADR-011).
+- **측정이 버그 4개를 찾았습니다.** Redis 복구 직후 토큰이 MySQL 재고보다 많아지는 문제 2개, 관문과 MySQL의 오픈 판정 불일치, 재고보다 많이 입장시키는 문제입니다. 모두 고친 뒤 같은 조건으로 다시 쟀습니다.
+- **하지 않은 것도 근거와 함께 남겼습니다.** 재고 행 분할은 지금 병목이 아니어서 6단계로 미뤘고 (ADR-013), 품절 100ms 목표는 대기열에서 의미가 바뀌어 미달로 적었습니다.
 
 ## 핵심 설계 원칙
 - **최종 판단은 MySQL** ([ADR-001](docs/adr/0001-mysql-is-the-source-of-truth.md)): 재고·한도·주문 상태는 조건부 UPDATE 한 번으로 바꾸고, 영향 행이 0이면 실패로 본다.
 - **DB 제약이 마지막 방어선**: `CHECK (remaining_qty >= 0)`, 유니크 키로 코드 버그도 막는다.
 - **잠금 순서를 하나로 고정**: 주문은 재고 행부터, 결제는 주문 행부터 잠그고, 없는 행은 `FOR UPDATE`하지 않는다. 데드락 두 건을 재현하고 고친 기록이 트러블슈팅 002, 003이다.
 - **결제 응답 유실 대비** ([ADR-006](docs/adr/0006-unknown-payment-and-reconcile.md)): PG 응답이 없으면 UNKNOWN으로 두고 조회로 확정하며, 그동안 주문을 만료시키지 않는다. 이미 끝난 주문에 승인이 오면 환불로 보상한다.
-- **정합성을 코드로 검사**: [`docs/consistency-checks.sql`](docs/consistency-checks.sql)의 6개 규칙을 동시성 테스트와 부하 테스트가 끝날 때마다 돌린다.
+- **정합성을 코드로 검사**: [`docs/consistency-checks.sql`](docs/consistency-checks.sql)의 7개 규칙(Redis 토큰 ≤ MySQL 재고 포함)을 동시성 테스트와 부하 테스트가 끝날 때마다 돌린다.
 
 ## API
 | 메서드 | 경로 | 설명 |
@@ -72,7 +80,7 @@ MySQL 하나만으로 드롭 오픈을 받아 낸 기준선입니다. 자세한 
 
 ## 로컬 실행
 ```bash
-docker compose up -d          # MySQL 8.4
+docker compose up -d          # MySQL 8.4, Redis 7.4
 cd backend
 ./gradlew bootRun             # http://localhost:8080/actuator/health
 ./gradlew test                # Testcontainers로 실제 MySQL에서 테스트 (Docker 필요)
@@ -85,7 +93,7 @@ BUYERS=3000 STOCK=1000 ./run-baseline.sh   # DB 초기화 → 앱 기동 → 시
 ```
 
 ## 기술 스택
-Java 21 · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 · Flyway · JUnit 5 · Testcontainers · k6 · GitHub Actions
+Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 · Redis 7.4 (Lua) · Flyway · JUnit 5 · Testcontainers · k6 · GitHub Actions
 
 ## 문서 지도
 **설계 결정 (ADR)**: 고려한 대안, 결정, 포기한 것
@@ -112,3 +120,5 @@ Java 21 · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 · Flyway · JUnit 5 
 - [1단계 성능 기준선](docs/reports/phase1-baseline.md)
 - [2단계 2-1: 품절 선판정 측정](docs/reports/phase2-1-sold-out-precheck.md)
 - [2단계 2-2: Redis 관문 측정](docs/reports/phase2-2-redis-gate.md)
+- [2단계 2-3: 대기열 측정](docs/reports/phase2-queue.md)
+- [2단계 종합: 목표 대비, 측정이 찾은 버그, 남은 한계](docs/reports/phase2-summary.md)
