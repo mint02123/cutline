@@ -1,5 +1,6 @@
 package com.cutline.payment;
 
+import com.cutline.order.OrderEvents;
 import com.cutline.order.OrderStatus;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -29,11 +30,13 @@ class PaymentTransitions {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
+    private final OrderEvents events;
     private final Clock clock;
 
-    PaymentTransitions(JdbcTemplate jdbc, TransactionTemplate tx, Clock clock) {
+    PaymentTransitions(JdbcTemplate jdbc, TransactionTemplate tx, OrderEvents events, Clock clock) {
         this.jdbc = jdbc;
         this.tx = tx;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -55,7 +58,11 @@ class PaymentTransitions {
             int order = jdbc.update("""
                     UPDATE orders SET status = 'PAID', version = version + 1, updated_at = ?
                     WHERE id = ? AND status = 'PENDING_PAYMENT'""", now, orderId);
-            return order == 1 ? Settlement.PAID : Settlement.NEEDS_REFUND;
+            if (order == 0) {
+                return Settlement.NEEDS_REFUND;
+            }
+            events.paid(orderId, paymentKey, now.toInstant());
+            return Settlement.PAID;
         });
     }
 
@@ -74,10 +81,16 @@ class PaymentTransitions {
     void markRefunded(long orderId) {
         tx.executeWithoutResult(status -> {
             lockOrder(orderId);
-            jdbc.update("""
+            Timestamp now = now();
+            int canceled = jdbc.update("""
                     UPDATE payment p JOIN orders o ON o.id = p.order_id
                     SET p.status = 'CANCELED', p.updated_at = ?
-                    WHERE p.order_id = ? AND p.status <> 'CANCELED' AND o.status <> 'PAID'""", now(), orderId);
+                    WHERE p.order_id = ? AND p.status <> 'CANCELED' AND o.status <> 'PAID'""", now, orderId);
+            if (canceled == 1) {
+                String paymentKey = jdbc.queryForObject(
+                        "SELECT pg_payment_key FROM payment WHERE order_id = ?", String.class, orderId);
+                events.paymentCanceled(orderId, paymentKey, now.toInstant());
+            }
         });
     }
 

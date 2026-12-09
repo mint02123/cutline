@@ -5,7 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public final class DatabaseCleaner {
 
     private static final String[] TABLES = {
-            "payment", "orders", "member_drop_quota", "drop_event", "product", "member", "seller", "idempotency_key"
+            "outbox_event", "payment", "orders", "member_drop_quota", "drop_event", "product", "member", "seller", "idempotency_key"
     };
 
     /**

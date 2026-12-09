@@ -123,3 +123,4 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [2단계 2-3: 대기열 측정](docs/reports/phase2-queue.md)
 - [2단계 종합: 목표 대비, 측정이 찾은 버그, 남은 한계](docs/reports/phase2-summary.md)
 - [3단계 기준선: Kafka를 같은 기계에 띄운 뒤](docs/reports/phase3-baseline.md)
+- [3단계 2일차: 아웃박스 기록 비용](docs/reports/phase3-outbox-cost.md)

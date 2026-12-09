@@ -26,12 +26,15 @@ public class OrderCancelService {
 
     private final JdbcTemplate jdbc;
     private final HoldRelease holdRelease;
+    private final OrderEvents orderEvents;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    OrderCancelService(JdbcTemplate jdbc, HoldRelease holdRelease, ApplicationEventPublisher events, Clock clock) {
+    OrderCancelService(JdbcTemplate jdbc, HoldRelease holdRelease, OrderEvents orderEvents,
+                       ApplicationEventPublisher events, Clock clock) {
         this.jdbc = jdbc;
         this.holdRelease = holdRelease;
+        this.orderEvents = orderEvents;
         this.events = events;
         this.clock = clock;
     }
@@ -47,10 +50,12 @@ public class OrderCancelService {
 
         if (transition(orderId, OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELED, now)) {
             holdRelease.release(orderId);
+            orderEvents.canceled(orderId);
             return OrderStatus.CANCELED;
         }
         if (transition(orderId, OrderStatus.PAID, OrderStatus.REFUNDED, now)) {
             holdRelease.release(orderId);
+            orderEvents.refunded(orderId);
             events.publishEvent(new OrderRefundRequested(orderId));
             return OrderStatus.REFUNDED;
         }

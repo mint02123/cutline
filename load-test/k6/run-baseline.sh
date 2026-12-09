@@ -162,6 +162,10 @@ mysql_root -e "
   FROM performance_schema.events_statements_summary_by_digest
   WHERE SCHEMA_NAME = 'cutline' ORDER BY SUM_TIMER_WAIT DESC LIMIT 12" > "$OUT/statement-digest.tsv"
 curl -s localhost:8080/internal/consistency > "$OUT/consistency.json"
+# 측정 대상 드롭의 아웃박스 이벤트 수 (3단계). 상태 전이마다 1건이어야 한다 (체커 규칙 order_events_recorded).
+mysql_root cutline -e "
+  SELECT e.event_type, COUNT(*) FROM outbox_event e JOIN orders o ON o.id = e.aggregate_id AND e.aggregate_type = 'order'
+  WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) GROUP BY e.event_type ORDER BY e.event_type" > "$OUT/outbox-events.tsv" 2>/dev/null || true
 # 관문 토큰과 MySQL 남은 재고 (ADR-009: 토큰 <= 남은 재고여야 한다)
 LAST_DROP=$(mysql_root cutline -e "SELECT MAX(id) FROM drop_event")
 echo "drop_id=$LAST_DROP redis_tokens=$(docker exec cutline-redis redis-cli HGET "gate:{$LAST_DROP}" stock) mysql_remaining=$(mysql_root cutline -e "SELECT remaining_qty FROM drop_event WHERE id = $LAST_DROP")" > "$OUT/gate.txt"

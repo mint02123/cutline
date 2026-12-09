@@ -92,6 +92,9 @@ cutline:
       # 순번 조회 간격. 예상 대기의 절반마다 묻되 이 범위로 자른다.
       min-ms: 1000
       max-ms: 5000
+  outbox:
+    # 상태 변경 트랜잭션 안에서 outbox_event를 쓴다 (설계 3-2). 끄는 것은 아웃박스 비용 비교 측정용이다.
+    enabled: true
   events:
     # 주문·결제 이벤트 토픽 (설계 3-2). 키 = 주문 ID.
     topic: cutline.order-events

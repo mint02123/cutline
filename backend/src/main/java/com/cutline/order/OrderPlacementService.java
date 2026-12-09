@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>재고 조건부 차감 (UPDATE 한 번, ADR-002)</li>
  *   <li>1인 구매 한도 증가 (upsert 한 번, ADR-003)</li>
  *   <li>주문 INSERT</li>
+ *   <li>OrderPlaced 이벤트를 아웃박스에 기록 (설계 3-2)</li>
  * </ol>
  * 재고 차감이 반드시 먼저다. member_drop_quota와 orders는 drop_event를 FK로 참조하므로, 이 둘을 먼저 INSERT하면
  * FK 검사가 drop_event 행에 S 잠금을 건다. 그 뒤 재고 UPDATE가 X 잠금으로 올리려다 다른 트랜잭션의 S 잠금과
@@ -39,14 +40,17 @@ public class OrderPlacementService {
     private final JdbcTemplate jdbc;
     private final OrderRepository orders;
     private final IdempotencyStore idempotency;
+    private final OrderEvents events;
     private final Clock clock;
     private final boolean soldOutPrecheck;
 
-    public OrderPlacementService(JdbcTemplate jdbc, OrderRepository orders, IdempotencyStore idempotency, Clock clock,
+    public OrderPlacementService(JdbcTemplate jdbc, OrderRepository orders, IdempotencyStore idempotency,
+                                 OrderEvents events, Clock clock,
                                  @Value("${cutline.order.sold-out-precheck:true}") boolean soldOutPrecheck) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.idempotency = idempotency;
+        this.events = events;
         this.clock = clock;
         this.soldOutPrecheck = soldOutPrecheck;
     }
@@ -101,6 +105,7 @@ public class OrderPlacementService {
 
         Instant holdExpiresAt = now.plus(Duration.ofMinutes(drop.holdMinutes()));
         Order order = orders.save(Order.hold(dropId, memberId, qty, drop.price(), holdExpiresAt, now));
+        events.placed(order, drop.sellerId());
 
         OrderReceipt receipt = OrderReceipt.of(order);
         idempotency.complete(memberId, idempotencyKey, 201, receipt);
@@ -123,12 +128,12 @@ public class OrderPlacementService {
 
     private DropTerms loadTerms(Long dropId) {
         List<DropTerms> rows = jdbc.query("""
-                SELECT d.per_member_limit, d.hold_minutes, d.status, d.opens_at, d.remaining_qty, p.price
+                SELECT d.per_member_limit, d.hold_minutes, d.status, d.opens_at, d.remaining_qty, p.price, p.seller_id
                 FROM drop_event d JOIN product p ON p.id = d.product_id
                 WHERE d.id = ?""",
                 (rs, i) -> new DropTerms(rs.getInt("per_member_limit"), rs.getInt("hold_minutes"),
                         rs.getString("status"), rs.getTimestamp("opens_at").toInstant(), rs.getInt("remaining_qty"),
-                        rs.getLong("price")),
+                        rs.getLong("price"), rs.getLong("seller_id")),
                 dropId);
         if (rows.isEmpty()) {
             throw new CutlineException(ErrorCode.DROP_NOT_FOUND);
@@ -147,7 +152,7 @@ public class OrderPlacementService {
     }
 
     private record DropTerms(int perMemberLimit, int holdMinutes, String status, Instant opensAt, int remainingQty,
-                             long price) {
+                             long price, long sellerId) {
 
         /**
          * 판매 가능 여부는 오픈 시각으로 정한다. SCHEDULED→OPEN 상태 변경은 스케줄러(1초 주기)가 뒤따라 하는 표시일 뿐이다.
