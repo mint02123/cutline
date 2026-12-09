@@ -41,6 +41,8 @@ public class QueueService {
         ADMITTED,
         /** 줄에 서 있지만 매진. 만료·취소로 재고가 돌아오면 다시 WAITING이 된다 */
         SOLD_OUT,
+        /** 줄에 서 있지만 PG 장애로 입장이 멈춤 (ADR-017). 자리는 그대로이고, 결제가 다시 되면 WAITING으로 돌아온다 */
+        PAUSED,
         /** 입장했지만 주문하지 않고 입장 시간이 지남. 다시 줄을 서야 한다 */
         EXPIRED,
         NOT_IN_QUEUE
@@ -97,9 +99,9 @@ public class QueueService {
                 join = store.join(dropId, memberId, clock.millis());
             }
             return switch (join.outcome()) {
-                // 방금 선 사람은 줄의 맨 뒤이므로 줄 길이 = 내 앞 인원 + 1
+                // 방금 선 사람은 줄의 맨 뒤이므로 줄 길이 = 내 앞 인원 + 1. 입장 멈춤(PAUSED)은 다음 순번 조회 때 알린다
                 case IN_LINE -> join.joinedNow()
-                        ? view(dropId, memberId, new QueueStore.Status(true, join.rank(), join.rank() + 1, 0, false))
+                        ? view(dropId, memberId, new QueueStore.Status(true, join.rank(), join.rank() + 1, 0, false, false))
                         : view(dropId, memberId, store.status(dropId, memberId));
                 case ADMITTED -> admitted(dropId, memberId, join.admittedUntil(), false);
                 case SOLD_OUT -> throw new CutlineException(ErrorCode.SOLD_OUT);
@@ -132,6 +134,7 @@ public class QueueService {
         Set<String> active = store.activeDrops();
         long now = clock.millis();
         long total = 0;
+        boolean paused = !active.isEmpty() && store.paymentsPaused();
         for (String id : active) {
             long dropId = Long.parseLong(id);
             Optional<DropEvent> drop = drops.findById(dropId);
@@ -142,6 +145,7 @@ public class QueueService {
             }
             int remaining = drop.get().getRemainingQty();
             store.markSoldOut(dropId, remaining == 0);
+            store.markPaused(dropId, paused);
             long admitted = store.admit(dropId, now, admitPerSecond, maxBurstMs, admissionTtlMs, remaining);
             if (admitted < 0) {
                 // 키 보관 기간이 지나 meta가 사라진 드롭
@@ -166,6 +170,10 @@ public class QueueService {
         if (status.soldOut()) {
             // 줄에서 빼지 않는다. 재고가 돌아오면 이 자리에서 다시 입장한다.
             return new QueueView(dropId, State.SOLD_OUT, ahead, status.size(), null, maxPollMs, null, null, false);
+        }
+        if (status.paused()) {
+            // 언제 다시 열릴지 모르므로 예상 대기 시간을 주지 않는다.
+            return new QueueView(dropId, State.PAUSED, ahead, status.size(), null, maxPollMs, null, null, false);
         }
         long waitMs = ahead * 1000 / admitPerSecond;
         // 입장이 가까울수록 자주, 멀수록 드물게 묻는다. 예상 대기의 절반마다 묻되 [min, max] 안으로 자른다.

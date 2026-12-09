@@ -26,7 +26,9 @@ import org.springframework.context.annotation.Import;
         "cutline.outbox.relay.enabled=false",
         // 원장 소비자도 끈다. 테스트끼리 같은 토픽을 쓰므로 다른 테스트의 이벤트를 소비하지 않게 한다.
         // 원장 테스트는 LedgerRecorder를 직접 부르거나, 자기 토픽으로 소비자를 켠다 (LedgerConsumerTest).
-        "cutline.settlement.ledger.enabled=false"})
+        "cutline.settlement.ledger.enabled=false",
+        // 승인 서킷은 테스트끼리 공유되는 빈이라, 장애를 주입하는 테스트가 다른 테스트의 결제를 막을 수 있다. 서킷 테스트만 켠다.
+        "cutline.pg.circuit.enabled=false"})
 @AutoConfigureMockMvc
 @Import({MySqlTestContainer.class, RedisTestContainer.class, KafkaTestContainer.class, TestClockConfig.class})
 public @interface IntegrationTest {

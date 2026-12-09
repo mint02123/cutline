@@ -14,7 +14,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>{@code queue:{dropId}}: sorted set. 회원 id → 도착 순번. 입장하면 여기서 빠진다.</li>
  *   <li>{@code queue:{dropId}:meta}: 해시. {@code opens} = 오픈 시각(epoch ms), {@code seq} = 마지막으로 준 도착 순번,
- *       {@code lastAdmit} = 마지막 입장 처리 시각, {@code soldOut} = 있으면 매진 (MySQL 남은 재고 0).</li>
+ *       {@code lastAdmit} = 마지막 입장 처리 시각, {@code soldOut} = 있으면 매진 (MySQL 남은 재고 0),
+ *       {@code paused} = 있으면 PG 장애로 입장 멈춤 (ADR-017).</li>
  *   <li>{@code queue:{dropId}:admitted}: 해시. 입장한 회원 id → 입장 만료 시각(epoch ms).</li>
  *   <li>{@code queue:{dropId}:pending}: sorted set. 입장했지만 아직 주문하지 않은 회원 id → 입장 만료 시각.</li>
  * </ul>
@@ -51,7 +52,7 @@ class QueueStore {
             """, List.class);
 
     /**
-     * 반환 {metaLoaded, rank(없으면 -1), size, admittedUntil(없으면 0), soldOut}. 같은 순간의 값으로 읽는다.
+     * 반환 {metaLoaded, rank(없으면 -1), size, admittedUntil(없으면 0), soldOut, paused}. 같은 순간의 값으로 읽는다.
      * 입장 만료 여부는 호출하는 쪽이 판단한다 (만료된 회원에게 "다시 줄 서기"를 안내하기 위해).
      */
     @SuppressWarnings("rawtypes")
@@ -60,7 +61,8 @@ class QueueStore {
             local rank = redis.call('ZRANK', KEYS[1], ARGV[1])
             if not rank then rank = -1 end
             local until_ = tonumber(redis.call('HGET', KEYS[3], ARGV[1]) or '0')
-            return {loaded, rank, redis.call('ZCARD', KEYS[1]), until_, redis.call('HEXISTS', KEYS[2], 'soldOut')}
+            return {loaded, rank, redis.call('ZCARD', KEYS[1]), until_, redis.call('HEXISTS', KEYS[2], 'soldOut'),
+                    redis.call('HEXISTS', KEYS[2], 'paused')}
             """, List.class);
 
     /** meta가 없을 때만 만든다. 여러 서버가 동시에 적재해도 처음 하나만 반영되고, 이미 준 순번(seq)을 덮어쓰지 않는다. */
@@ -77,7 +79,7 @@ class QueueStore {
      * <p>입장 인원은 호출 간격이 아니라 지난 입장 이후 흐른 시간으로 정한다 (흐른 ms × 초당 입장 / 1000).
      * 그래서 서버 여러 대의 스케줄러가 함께 돌아도 전체 입장 속도는 설정값 그대로이고, ZPOPMIN이 스크립트 안에 있어
      * 같은 사람을 두 번 꺼내지 않는다. 스케줄러가 멈췄다가 돌아오면 밀린 만큼 한꺼번에 들이지 않게 maxBurst로 자른다.
-     * 오픈 전과 매진 중에는 아무도 들이지 않고, 재개될 때 한꺼번에 들이지 않게 기준 시각만 옮긴다.
+     * 오픈 전과 매진 중, PG 장애로 멈춘 동안(ADR-017)에는 아무도 들이지 않고, 재개될 때 한꺼번에 들이지 않게 기준 시각만 옮긴다.
      *
      * <p>입장했지만 아직 주문하지 않은 사람({@code queue:{dropId}:pending})과 이번 입장 인원의 합이 MySQL 남은 재고(ARGV[6])를
      * 넘지 않게 자른다. 9일차 측정에서 입장한 사람이 다음 순번 조회 때에야 입장을 알아 주문이 늦게 오는 동안, 재고 1,000개에
@@ -88,7 +90,7 @@ class QueueStore {
             local now = tonumber(ARGV[1])
             if now < tonumber(redis.call('HGET', KEYS[2], 'opens')) then return 0 end
             local last = redis.call('HGET', KEYS[2], 'lastAdmit')
-            if not last or redis.call('HEXISTS', KEYS[2], 'soldOut') == 1 then
+            if not last or redis.call('HEXISTS', KEYS[2], 'soldOut') == 1 or redis.call('HEXISTS', KEYS[2], 'paused') == 1 then
               redis.call('HSET', KEYS[2], 'lastAdmit', now)
               return 0
             end
@@ -137,7 +139,7 @@ class QueueStore {
      * @param rank          줄에 없으면 -1
      * @param admittedUntil 입장 기록이 없으면 0. 지난 시각일 수 있다 (입장 시간 초과)
      */
-    record Status(boolean loaded, long rank, long size, long admittedUntil, boolean soldOut) {
+    record Status(boolean loaded, long rank, long size, long admittedUntil, boolean soldOut, boolean paused) {
     }
 
     private final StringRedisTemplate redis;
@@ -163,7 +165,7 @@ class QueueStore {
     Status status(long dropId, long memberId) {
         List<?> r = exec(STATUS, keys(dropId), String.valueOf(memberId));
         return new Status(number(r, 0).longValue() == 1, number(r, 1).longValue(), number(r, 2).longValue(),
-                number(r, 3).longValue(), number(r, 4).longValue() == 1);
+                number(r, 3).longValue(), number(r, 4).longValue() == 1, number(r, 5).longValue() == 1);
     }
 
     /** meta를 적재하고 입장 스케줄러가 돌 드롭 목록에 넣는다. */
@@ -196,6 +198,31 @@ class QueueStore {
                 : redis.opsForHash().delete(metaKey(dropId), "soldOut"));
     }
 
+    void markPaused(long dropId, boolean paused) {
+        call(() -> paused
+                ? redis.opsForHash().putIfAbsent(metaKey(dropId), "paused", "1")
+                : redis.opsForHash().delete(metaKey(dropId), "paused"));
+    }
+
+    /**
+     * PG 승인 서킷이 열렸다는 서버 공용 신호 (ADR-017). 서킷은 서버마다 따로 있으므로, 어느 서버든 열리면 여기에 적고
+     * 모든 서버의 입장 스케줄러가 이것을 본다. {@code ttl}이 지나면 저절로 사라져, 결제가 들어오지 않아 서킷이 시험 호출을
+     * 못 하는 상황에서도 입장이 영원히 멈추지 않는다. 입장이 다시 열려 결제가 오면 그 결제가 시험 호출이 된다.
+     */
+    void setPaymentsPaused(boolean paused, Duration ttl) {
+        call(() -> {
+            if (paused) {
+                redis.opsForValue().set(PAYMENTS_PAUSED_KEY, "1", ttl);
+                return null;
+            }
+            return redis.delete(PAYMENTS_PAUSED_KEY);
+        });
+    }
+
+    boolean paymentsPaused() {
+        return call(() -> Boolean.TRUE.equals(redis.hasKey(PAYMENTS_PAUSED_KEY)));
+    }
+
     Set<String> activeDrops() {
         return call(() -> redis.opsForSet().members(ACTIVE_KEY));
     }
@@ -223,6 +250,8 @@ class QueueStore {
     private static List<String> keys(long dropId) {
         return List.of(queueKey(dropId), metaKey(dropId), admittedKey(dropId));
     }
+
+    static final String PAYMENTS_PAUSED_KEY = "pg:circuit-open";
 
     static String queueKey(long dropId) {
         return "queue:{" + dropId + "}";

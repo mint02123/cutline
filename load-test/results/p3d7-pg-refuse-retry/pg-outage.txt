@@ -1,0 +1,8 @@
+outage_REFUSE_at_ms_after_open: 2040
+recovered_at_ms_after_open: 12056
+payment_APPROVED	802
+3263ms circuit State transition from CLOSED to OPEN
+3285ms queue admission paused
+13267ms circuit State transition from OPEN to HALF_OPEN
+13296ms circuit State transition from HALF_OPEN to CLOSED
+13297ms queue admission resumed

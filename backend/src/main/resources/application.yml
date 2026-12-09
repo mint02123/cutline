@@ -139,6 +139,15 @@ cutline:
         max-attempts: 3
         initial-backoff: PT0.2S
         max-backoff: PT2S
+    circuit:
+      # 승인 서킷 브레이커 (설계 3-1, ADR-017). 최근 window번 중 응답을 못 받은 비율이 failure-rate%를 넘으면 연다.
+      # 열린 동안은 PG를 부르지 않고 바로 503을 주며, 대기열 입장도 멈춘다. open-for가 지나면 다음 결제 trial-calls건으로 시험한다.
+      enabled: true
+      window: 20
+      minimum-calls: 10
+      failure-rate: 50
+      open-for: PT10S
+      trial-calls: 3
     fake:
       delay-ms: 0             # 응답 지연 (FIXED는 그대로, NORMAL은 평균, LONG_TAIL은 중앙값)
       latency-model: FIXED    # FIXED | NORMAL | LONG_TAIL (로그정규)
