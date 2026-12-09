@@ -11,6 +11,7 @@ import com.cutline.order.OrderPlacementService;
 import com.cutline.payment.pg.FakePaymentGateway;
 import com.cutline.payment.pg.FakePaymentGateway.Outage;
 import com.cutline.payment.pg.PgCircuit;
+import com.cutline.payment.pg.PgCircuitProber;
 import com.cutline.queue.QueueService;
 import com.cutline.support.DatabaseCleaner;
 import com.cutline.support.Fixtures;
@@ -21,6 +22,9 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker.State;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,8 +37,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * 3단계 7일차: 승인 서킷 브레이커와 대기열 입장 멈춤 (설계 3-1, ADR-017).
- * 서킷은 최근 4번 중 절반이 응답 없음이면 열리고, 10초(테스트 시계) 뒤 결제 2건으로 시험한다.
+ * 3단계 7·8일차: 승인 서킷 브레이커와 대기열 입장 멈춤 (설계 3-1, ADR-017).
+ * 서킷은 최근 4번 중 절반이 응답 없음이면, 또는 0.1초 넘게 진행 중인 승인이 2건이면 열린다.
+ * 10초(테스트 시계) 뒤 탐침이 PG 조회 2번으로 시험한다. 스케줄러가 꺼져 있으므로 테스트가 탐침을 직접 돌린다.
  */
 @IntegrationTest
 @TestPropertySource(properties = {
@@ -44,6 +49,8 @@ import org.springframework.test.web.servlet.ResultActions;
         "cutline.pg.circuit.failure-rate=50",
         "cutline.pg.circuit.open-for=PT10S",
         "cutline.pg.circuit.trial-calls=2",
+        "cutline.pg.circuit.stall-after=PT0.1S",
+        "cutline.pg.circuit.stall-calls=2",
         "cutline.pg.policy.connect-timeout=PT0.05S",
         "cutline.pg.policy.approve-timeout=PT0.3S",
         "cutline.pg.policy.inquire-timeout=PT0.2S",
@@ -63,6 +70,7 @@ class PgCircuitTest {
     @Autowired MutableClock clock;
     @Autowired FakePaymentGateway pg;
     @Autowired PgCircuit circuit;
+    @Autowired PgCircuitProber prober;
     @Autowired OrderPlacementService placement;
     @Autowired PaymentReconciler reconciler;
     @Autowired QueueService queue;
@@ -135,7 +143,48 @@ class PgCircuitTest {
     }
 
     @Test
-    void 열린_뒤_시간이_지나면_다음_결제로_시험하고_성공하면_닫힌다() throws Exception {
+    void 응답_없는_승인이_여러_건_밀리면_시간_초과를_기다리지_않고_연다() throws Exception {
+        List<long[]> buyers = buyers(3);
+        pg.setOutage(Outage.HANG); // 승인 시간 초과 0.3초
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> a = pool.submit(() -> confirm(buyers.get(0)).andReturn());
+            Future<?> b = pool.submit(() -> confirm(buyers.get(1)).andReturn());
+            Thread.sleep(150); // 두 승인이 0.1초 넘게 진행 중
+
+            long started = System.nanoTime();
+            confirm(buyers.get(2)).andExpect(status().isServiceUnavailable());
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(100));
+            assertThat(circuit.state()).isEqualTo(State.OPEN);
+            assertThat(pg.approveCalls()).as("세 번째 결제는 PG를 부르지 않았다").isEqualTo(2);
+            a.get();
+            b.get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    @Test
+    void 새_결제가_없어도_탐침이_밀린_승인을_보고_연다() throws Exception {
+        List<long[]> buyers = buyers(2);
+        pg.setOutage(Outage.HANG);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> a = pool.submit(() -> confirm(buyers.get(0)).andReturn());
+            Future<?> b = pool.submit(() -> confirm(buyers.get(1)).andReturn());
+            Thread.sleep(150);
+            assertThat(prober.probeOnce()).as("열림 시간 전이라 시험은 아직").isZero();
+            assertThat(circuit.state()).isEqualTo(State.OPEN);
+            assertThat(redis.hasKey(PAUSE_KEY)).isTrue();
+            a.get();
+            b.get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    @Test
+    void 사람의_결제로는_시험하지_않고_탐침이_PG_조회로_시험해_닫는다() throws Exception {
         List<long[]> buyers = buyers(4);
         pg.setOutage(Outage.REFUSE);
         for (long[] b : buyers) {
@@ -144,45 +193,43 @@ class PgCircuitTest {
         pg.setOutage(Outage.NONE);
 
         clock.advance(Duration.ofSeconds(5));
-        confirm(buyers.get(0), "pk-retry-0").andExpect(status().isServiceUnavailable()); // 아직 열림
+        assertThat(prober.probeOnce()).as("열림 시간 전").isZero();
         clock.advance(Duration.ofSeconds(6));
-        confirm(buyers.get(0), "pk-retry-0").andExpect(status().isOk()); // 시험 1
-        assertThat(circuit.state()).isEqualTo(State.HALF_OPEN);
-        confirm(buyers.get(1), "pk-retry-1").andExpect(status().isOk()); // 시험 2
+        confirm(buyers.get(0), "pk-retry-0").andExpect(status().isServiceUnavailable()); // 열림 시간이 지나도 사람은 시험하지 않는다
+        assertThat(pg.approveCalls()).isEqualTo(4);
+
+        assertThat(prober.probeOnce()).isEqualTo(2);
         assertThat(circuit.state()).isEqualTo(State.CLOSED);
-    }
-
-    @Test
-    void 시험_결제가_실패하면_다시_열린다() throws Exception {
-        List<long[]> buyers = buyers(4);
-        pg.setOutage(Outage.REFUSE);
-        for (long[] b : buyers) {
-            confirm(b).andExpect(status().isServiceUnavailable());
-        }
-        clock.advance(OPEN_FOR);
-        confirm(buyers.get(0), "pk-retry-0").andExpect(status().isServiceUnavailable());
-        confirm(buyers.get(1), "pk-retry-1").andExpect(status().isServiceUnavailable());
-        assertThat(circuit.state()).isEqualTo(State.OPEN);
-        assertThat(pg.approveCalls()).isEqualTo(6);
-    }
-
-    @Test
-    void 주문_검증에서_막힌_결제는_시험_자리를_차지하지_않는다() throws Exception {
-        List<long[]> buyers = buyers(4);
-        pg.setOutage(Outage.REFUSE);
-        for (long[] b : buyers) {
-            confirm(b).andExpect(status().isServiceUnavailable());
-        }
-        pg.setOutage(Outage.NONE);
-        clock.advance(OPEN_FOR);
-
-        // 남의 주문 결제 시도 → 404. PG를 부르지 않았으므로 시험 자리를 돌려줘야 한다
-        long[] wrong = {buyers.get(1)[0], buyers.get(0)[1]};
-        confirm(wrong, "pk-wrong").andExpect(status().isNotFound());
-        confirm(wrong, "pk-wrong").andExpect(status().isNotFound());
+        assertThat(pg.inquiryCalls()).as("시험은 조회 2번").isEqualTo(2);
         confirm(buyers.get(0), "pk-retry-0").andExpect(status().isOk());
-        confirm(buyers.get(1), "pk-retry-1").andExpect(status().isOk());
-        assertThat(circuit.state()).isEqualTo(State.CLOSED);
+    }
+
+    @Test
+    void 탐침_시험이_실패하면_남은_시험을_기다리지_않고_다시_연다() throws Exception {
+        List<long[]> buyers = buyers(4);
+        pg.setOutage(Outage.REFUSE);
+        for (long[] b : buyers) {
+            confirm(b).andExpect(status().isServiceUnavailable());
+        }
+        clock.advance(OPEN_FOR);
+        assertThat(prober.probeOnce()).isEqualTo(1);
+        assertThat(circuit.state()).isEqualTo(State.OPEN);
+        assertThat(pg.approveCalls()).as("사람의 승인은 더 보내지 않았다").isEqualTo(4);
+
+        clock.advance(Duration.ofSeconds(5));
+        assertThat(prober.probeOnce()).as("다시 열린 뒤 열림 시간을 처음부터 센다").isZero();
+    }
+
+    @Test
+    void 열린_동안_탐침이_입장_멈춤_신호를_다시_적는다() throws Exception {
+        List<long[]> buyers = buyers(4);
+        pg.setOutage(Outage.REFUSE);
+        for (long[] b : buyers) {
+            confirm(b).andExpect(status().isServiceUnavailable());
+        }
+        redis.expire(PAUSE_KEY, Duration.ofSeconds(1));
+        prober.probeOnce();
+        assertThat(redis.getExpire(PAUSE_KEY)).isGreaterThan(5L);
     }
 
     @Test
@@ -216,8 +263,7 @@ class PgCircuitTest {
         pg.setOutage(Outage.NONE);
         clock.advance(OPEN_FOR);
         assertThat(queue.admitTick()).as("열린 동안 스케줄러는 계속 돈다").isZero();
-        confirm(buyers.get(0), "pk-retry-0").andExpect(status().isOk());
-        confirm(buyers.get(1), "pk-retry-1").andExpect(status().isOk());
+        prober.probeOnce();
         assertThat(circuit.state()).isEqualTo(State.CLOSED);
         assertThat(redis.hasKey(PAUSE_KEY)).isFalse();
 
@@ -229,7 +275,7 @@ class PgCircuitTest {
     }
 
     @Test
-    void 결제가_들어오지_않아도_신호가_만료되면_입장이_다시_열린다() throws Exception {
+    void 신호를_다시_적을_서버가_죽으면_만료로_입장이_다시_열린다() throws Exception {
         long queueDrop = fx.openDrop(PRICE, 1000, 1);
         for (Long m : fx.members(50)) {
             mvc.perform(post("/api/drops/{id}/queue", queueDrop).header("X-Member-Id", m));
@@ -243,7 +289,7 @@ class PgCircuitTest {
         clock.advance(Duration.ofMillis(100));
         assertThat(queue.admitTick()).isZero();
 
-        // 서킷은 결제가 와야 시험 호출을 한다. 입장이 멈춰 결제가 오지 않는 교착을 신호의 만료 시간이 푼다.
+        // 열린 동안은 탐침이 신호를 다시 적는다. 그 서버가 죽으면 아무도 다시 적지 않으므로 만료로 사라진다.
         redis.expire(PAUSE_KEY, Duration.ofMillis(1));
         Thread.sleep(20);
         queue.admitTick();
