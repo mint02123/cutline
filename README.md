@@ -133,3 +133,4 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [3단계 5일차: 이벤트 지연과 Kafka 60초 다운 (스케줄러 스레드 공유 문제)](docs/reports/phase3-event-lag.md)
 - [3단계 6일차: PG 호출 시간 초과와 재시도 (PG 10초 장애)](docs/reports/phase3-pg-timeouts.md)
 - [3단계 7일차: PG 서킷 브레이커와 입장 멈춤 (결제 성공 158 → 650건)](docs/reports/phase3-pg-circuit.md)
+- [3단계 8일차: PG 지연·응답 유실·다운 측정 (응답 없는 PG는 10초 뒤에야 감지)](docs/reports/phase3-pg-measure.md)

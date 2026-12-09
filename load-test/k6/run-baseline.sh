@@ -165,6 +165,11 @@ fi
              (SELECT COUNT(*) FROM outbox_event WHERE published_at IS NULL),
              COALESCE((SELECT TIMESTAMPDIFF(MICROSECOND, MIN(occurred_at), UTC_TIMESTAMP(6)) DIV 1000 FROM outbox_event WHERE published_at IS NULL), 0),
              (SELECT COUNT(*) FROM settlement_entry)" 2>/dev/null >> "$OUT/.backlog-raw" || true
+    # 커넥션 풀: 쓰는 중 / 커넥션을 기다리는 스레드 수 (3단계 8일차: PG 지연이 결제 경로의 커넥션 점유를 늘리는지)
+    printf "%s\t%s\t%s\n" "$(date +%s%3N)" \
+      "$(curl -s localhost:8080/actuator/metrics/hikaricp.connections.active | jq -r '.measurements[0].value // empty' 2>/dev/null)" \
+      "$(curl -s localhost:8080/actuator/metrics/hikaricp.connections.pending | jq -r '.measurements[0].value // empty' 2>/dev/null)" \
+      >> "$OUT/.pool-raw" || true
     sleep 1
   done
 ) &
@@ -284,6 +289,25 @@ cat "$OUT/ledger.tsv" 2>/dev/null || true
 touch "$OUT/.sampler-stop"; wait "$SAMPLER_PID" 2>/dev/null || true; rm -f "$OUT/.sampler-stop"
 { printf "ms_after_open\tunpublished\toldest_unpublished_age_ms\tledger_entries\n"; cat "$OUT/.backlog-raw" 2>/dev/null; } > "$OUT/outbox-backlog.tsv"
 rm -f "$OUT/.backlog-raw"
+OPENS_M=$(mysql_root cutline -e "SELECT FLOOR(UNIX_TIMESTAMP(opens_at) * 1000) FROM drop_event ORDER BY id DESC LIMIT 1")
+awk -v o="$OPENS_M" 'BEGIN {print "ms_after_open\tactive\tpending"} $2 != "" {print $1 - o "\t" $2 "\t" $3}' "$OUT/.pool-raw" > "$OUT/pool.tsv" 2>/dev/null || true
+rm -f "$OUT/.pool-raw"
+# 커넥션을 얻기까지 걸린 시간 (앱 기동 후 누적: 워밍업 포함). max는 최근 구간의 최대값
+curl -s localhost:8080/actuator/metrics/hikaricp.connections.acquire \
+  | jq -r '.measurements[] | "acquire_\(.statistic | ascii_downcase): \(.value)"' > "$OUT/pool-acquire.txt" 2>/dev/null || true
+echo "pool_pending_max: $(awk 'NR > 1 && $3 > m {m = $3} END {print m + 0}' "$OUT/pool.tsv")" >> "$OUT/pool-acquire.txt"
+# 결제 요청 → 결제 완료(OrderPaid 발생)까지 (3단계 8일차). 응답이 유실돼 결과를 모름(UNKNOWN)이었던 결제는 복구 작업이 확정하므로 길다.
+# 1초를 넘은 결제만 따로 세어, "결과 모름 → 확정"에 걸린 시간을 본다.
+mysql_root cutline -e "
+  SELECT TIMESTAMPDIFF(MICROSECOND, p.created_at, e.occurred_at) / 1000
+  FROM payment p JOIN orders o ON o.id = p.order_id
+  JOIN outbox_event e ON e.aggregate_type = 'order' AND e.aggregate_id = p.order_id AND e.event_type = 'OrderPaid'
+  WHERE o.drop_id = (SELECT MAX(id) FROM drop_event)" 2>/dev/null | sort -n \
+  | awk '{a[NR] = $1; if ($1 > 1000) {s[++k] = $1}}
+         function p(arr, n, q) { return n ? arr[int((n - 1) * q) + 1] : 0 }
+         END {printf "paid n=%d p50=%.0f p99=%.0f max=%.0f\n", NR, p(a, NR, .5), p(a, NR, .99), a[NR];
+              printf "over_1s n=%d p50=%.0f max=%.0f\n", k, p(s, k, .5), s[k]}' > "$OUT/payment-settle.txt" || true
+cat "$OUT/payment-settle.txt" 2>/dev/null || true
 # 이벤트별 지연 (측정 대상 드롭): 발생 → 발행 표시, 발생 → 원장 반영(OrderPaid만). p50·p95·p99·최대를 낸다.
 mysql_root cutline -e "
   SELECT TIMESTAMPDIFF(MICROSECOND, e.occurred_at, e.published_at) / 1000,
