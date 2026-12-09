@@ -26,6 +26,7 @@ BUYERS=3000 STOCK=1000 ./run-baseline.sh b3000-s1000-pool10
 | `KAFKA_PAUSE_AT_MS`, `KAFKA_PAUSE_MS` | (없음), 60000 | 오픈 뒤 AT_MS에 Kafka 컨테이너를 MS 동안 일시 정지 (3단계 5일차). `kafka-pause.txt`에 실제 시각 |
 | `PG_OUTAGE_AT_MS`, `PG_OUTAGE_MS`, `PG_OUTAGE_MODE` | (없음), 10000, HANG | 오픈 뒤 AT_MS에 가짜 PG를 MS 동안 장애 상태로 (3단계 6일차). HANG은 응답 없음(시간 초과까지 대기), REFUSE는 연결 거부. `pg-outage.txt`에 시각과 결제 상태 |
 | `PAY_RATIO` | 0.8 | 주문 성공 후 결제 비율 (k6 `-e`로 전달) |
+| `PAY_RETRIES`, `PAY_RETRY_SEC` | 0, 3 | `drop-queue.js`: 결제가 503(결제사 장애)이면 몇 초 뒤 몇 번 다시 누를지 (3단계 7일차) |
 | `ARRIVAL_MS` | 1000 | 오픈 시각 전후 도착 폭 (k6 `-e`로 전달) |
 
 측정이 끝나면 `container-cpu.tsv`에 k6가 도는 동안 MySQL·Redis·Kafka 컨테이너가 쓴 CPU(코어·초, 평균 코어 수)를 남긴다.

@@ -3,6 +3,10 @@
 //
 // 환경 변수 (drop-rush.js와 같음)
 //   BASE_URL, BUYERS(3000), STOCK(1000), MEMBER_FROM(1), PAY_RATIO(0.8), ARRIVAL_MS(1000)
+//   PAY_RETRIES(0)      결제가 503(결제사 장애, 서킷 열림)이면 다시 누르는 횟수. 사람이 몇 초 뒤 다시 누르는 것을 흉내 낸다 (3단계 7일차)
+//   PAY_RETRY_SEC(3)    다시 누르기 전 기다리는 시간
+//
+// 줄에서 PAUSED(PG 장애로 입장 멈춤, ADR-017)를 받으면 WAITING과 같이 계속 기다린다.
 //
 // 사용자 기준 지표
 //   click_to_sold_out  처음 누른 순간부터 "품절"을 보기까지 (줄 서기 거절, 줄에서 품절 안내, 입장 후 주문 품절 중 하나)
@@ -19,9 +23,12 @@ const STOCK = parseInt(__ENV.STOCK || '1000', 10);
 const MEMBER_FROM = parseInt(__ENV.MEMBER_FROM || '1', 10);
 const PAY_RATIO = parseFloat(__ENV.PAY_RATIO || '0.8');
 const ARRIVAL_MS = parseInt(__ENV.ARRIVAL_MS || '1000', 10);
+const PAY_RETRIES = parseInt(__ENV.PAY_RETRIES || '0', 10);
+const PAY_RETRY_SEC = parseFloat(__ENV.PAY_RETRY_SEC || '3');
 const PRICE = 219000;
 
 // 409(품절, 오픈 전)는 정상적인 거절이므로 실패로 세지 않는다. 5xx·403·연결 오류는 실패다.
+// 결제 503(결제사 장애)은 장애 주입 실행에서 의도한 응답이므로 따로 센다 (payments_unavailable).
 http.setResponseCallback(http.expectedStatuses(200, 201, 202, 409));
 
 const joinLatency = new Trend('queue_join_latency', true);
@@ -40,6 +47,9 @@ const bypassed = new Counter('admitted_bypassed');
 const otherRejects = new Counter('other_reject');
 const paid = new Counter('payments_paid');
 const paymentRejects = new Counter('payments_rejected');
+const paymentUnavailable = new Counter('payments_unavailable');
+const paymentRetries = new Counter('payment_retries');
+const pausedPolls = new Counter('queue_paused_polls');
 
 export const options = {
     setupTimeout: '60s',
@@ -113,7 +123,10 @@ export default function (data) {
 
     // 2) 순번 조회. 서버가 내려준 간격(pollAfterMs)을 따른다.
     let view = res.json();
-    while (view.state === 'WAITING') {
+    while (view.state === 'WAITING' || view.state === 'PAUSED') {
+        if (view.state === 'PAUSED') {
+            pausedPolls.add(1);
+        }
         sleep(view.pollAfterMs / 1000);
         res = http.get(`${queueUrl}/me`, { headers, tags: { name: 'GET /drops/{id}/queue/me' } });
         polls.add(1);
@@ -167,10 +180,22 @@ export default function (data) {
     }
     sleep(1 + Math.random() * 2);
     const orderId = res.json('orderId');
-    const pay = http.post(`${BASE_URL}/api/orders/${orderId}/payments`,
-        JSON.stringify({ paymentKey: `pk-${orderId}`, amount: PRICE }),
-        { headers, tags: { name: 'POST /orders/{id}/payments' } });
-    paymentLatency.add(pay.timings.duration);
+    let pay;
+    for (let attempt = 0; ; attempt++) {
+        pay = http.post(`${BASE_URL}/api/orders/${orderId}/payments`,
+            JSON.stringify({ paymentKey: attempt === 0 ? `pk-${orderId}` : `pk-${orderId}-r${attempt}`, amount: PRICE }),
+            { headers, tags: { name: 'POST /orders/{id}/payments' }, responseCallback: http.expectedStatuses(200, 202, 503) });
+        paymentLatency.add(pay.timings.duration);
+        if (pay.status !== 503) {
+            break;
+        }
+        paymentUnavailable.add(1);
+        if (attempt >= PAY_RETRIES) {
+            break;
+        }
+        paymentRetries.add(1);
+        sleep(PAY_RETRY_SEC);
+    }
     if (pay.status === 200) {
         paid.add(1);
     } else {
@@ -213,6 +238,7 @@ function textSummary(data) {
         `order created:   ${t('order_latency_created')}`,
         `order sold out:  ${t('order_latency_sold_out')}`,
         `payments: paid=${v('payments_paid', 'count')} rejected=${v('payments_rejected', 'count')} ${t('payment_latency')}`,
+        `payment 503s: ${v('payments_unavailable', 'count')} retries=${v('payment_retries', 'count')} queue_paused_polls=${v('queue_paused_polls', 'count')}`,
         `http: reqs=${v('http_reqs', 'count')} failed_rate=${v('http_req_failed', 'rate')} checks=${v('checks', 'rate')}`,
         '',
     ].join('\n');

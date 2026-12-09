@@ -24,15 +24,38 @@ public class PgClient {
 
     private final PaymentGateway gateway;
     private final PgCallPolicy policy;
+    private final PgCircuit circuit;
 
-    PgClient(PaymentGateway gateway, PgCallPolicy policy) {
+    PgClient(PaymentGateway gateway, PgCallPolicy policy, PgCircuit circuit) {
         this.gateway = gateway;
         this.policy = policy;
+        this.circuit = circuit;
     }
 
-    /** 한 번만 보낸다. {@link PgTimeoutException}이면 결과를 모르고, {@link PgUnavailableException}이면 PG가 받지 못했다. */
-    public PgResult approve(String paymentKey, long orderId, long amount) {
-        return gateway.approve(paymentKey, orderId, amount);
+    /**
+     * 승인 서킷의 허가를 받는다 (ADR-017). 열려 있으면 {@link PgCircuitOpenException}을 던지므로, 결제 행을 만들기 전에 부른다.
+     * 받은 허가는 {@link #approve}에 넘기거나, PG를 부르지 않게 되면 {@link PgCircuit.Permit#release()}로 돌려준다.
+     */
+    public PgCircuit.Permit acquireApproval() {
+        return circuit.acquire();
+    }
+
+    /**
+     * 한 번만 보낸다. {@link PgTimeoutException}이면 결과를 모르고, {@link PgUnavailableException}이면 PG가 받지 못했다.
+     * 결과(답을 받았는지)를 서킷에 기록한다.
+     */
+    public PgResult approve(PgCircuit.Permit permit, String paymentKey, long orderId, long amount) {
+        try {
+            PgResult result = gateway.approve(paymentKey, orderId, amount);
+            permit.succeeded();
+            return result;
+        } catch (PgTimeoutException | PgUnavailableException e) {
+            permit.failed(e);
+            throw e;
+        } catch (RuntimeException e) {
+            permit.release();
+            throw e;
+        }
     }
 
     public PgResult inquire(long orderId) {

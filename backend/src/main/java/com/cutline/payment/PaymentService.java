@@ -3,6 +3,8 @@ package com.cutline.payment;
 import com.cutline.common.error.CutlineException;
 import com.cutline.common.error.ErrorCode;
 import com.cutline.order.OrderStatus;
+import com.cutline.payment.pg.PgCircuit;
+import com.cutline.payment.pg.PgCircuitOpenException;
 import com.cutline.payment.pg.PgClient;
 import com.cutline.payment.pg.PgResult;
 import com.cutline.payment.pg.PgTimeoutException;
@@ -50,14 +52,28 @@ public class PaymentService {
     }
 
     public PaymentResult confirm(long memberId, long orderId, String paymentKey, long amount) {
-        PaymentResult done = tx.execute(status -> begin(memberId, orderId, paymentKey, amount));
+        // 서킷이 열려 있으면 결제 행도 만들지 않고 바로 거절한다 (ADR-017). PG가 죽은 동안 사용자를 10초씩 붙잡지 않기 위해서다.
+        PgCircuit.Permit permit;
+        try {
+            permit = gateway.acquireApproval();
+        } catch (PgCircuitOpenException e) {
+            throw new CutlineException(ErrorCode.PAYMENT_UNAVAILABLE);
+        }
+        PaymentResult done;
+        try {
+            done = tx.execute(status -> begin(memberId, orderId, paymentKey, amount));
+        } catch (RuntimeException e) {
+            permit.release();
+            throw e;
+        }
         if (done != null) {
+            permit.release();
             return done;
         }
 
         PgResult result;
         try {
-            result = gateway.approve(paymentKey, orderId, amount);
+            result = gateway.approve(permit, paymentKey, orderId, amount);
         } catch (PgTimeoutException e) {
             log.warn("payment result unknown for order {}: {}", orderId, e.getMessage());
             transitions.markUnknown(orderId);

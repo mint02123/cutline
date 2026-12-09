@@ -26,6 +26,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation("org.flywaydb:flyway-mysql")
+    // PG 승인 서킷 브레이커 (ADR-017). 스프링 연동 없이 코어만 쓴다: 설정과 상태 변화 처리를 직접 보이게 두기 위해.
+    implementation("io.github.resilience4j:resilience4j-circuitbreaker:2.4.0")
     runtimeOnly("com.mysql:mysql-connector-j")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")

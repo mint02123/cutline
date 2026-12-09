@@ -208,6 +208,11 @@ if [ -n "${PG_OUTAGE_PID:-}" ]; then
   # k6가 끝난 직후의 측정 드롭 결제 상태 (UNKNOWN은 이후 복구 작업이 조회로 확정한다)
   mysql_root cutline -e "SELECT CONCAT('payment_', p.status), COUNT(*) FROM payment p JOIN orders o ON o.id = p.order_id
     WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) GROUP BY p.status" >> "$OUT/pg-outage.txt"
+  # 서킷 열림·닫힘과 입장 멈춤·재개 시각 (오픈 기준 ms, ADR-017)
+  OPENS_P=$(mysql_root cutline -e "SELECT FLOOR(UNIX_TIMESTAMP(opens_at) * 1000) FROM drop_event ORDER BY id DESC LIMIT 1")
+  grep -E 'pg approve circuit|queue admission (paused|resumed)' "$OUT/app.log" | while read -r ts rest; do
+    echo "$(( $(date -d "$ts" +%s%3N) - OPENS_P ))ms $(echo "$rest" | grep -oE 'circuit State transition from [A-Z_]+ to [A-Z_]+|queue admission [a-z]+')"
+  done >> "$OUT/pg-outage.txt" || true
   cat "$OUT/pg-outage.txt"
 fi
 

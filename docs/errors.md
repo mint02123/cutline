@@ -35,6 +35,7 @@
 | `PAYMENT_AMOUNT_MISMATCH` | 400 | 결제 요청 금액이 주문 금액과 다름 (PG를 부르기 전에 거절) |
 | `PAYMENT_IN_PROGRESS` | 409 | 같은 주문의 결제가 처리 중이거나 결과 확인 중 |
 | `PAYMENT_DECLINED` | 422 | PG가 거절. 점유 시간 안이면 다른 결제수단으로 다시 시도 가능 |
+| `PAYMENT_UNAVAILABLE` | 503 | 결제사에 닿지 못함(연결 실패), 또는 결제사 장애로 서킷이 열려 결제를 받지 않음 (ADR-016, 017). 돈은 나가지 않았고 주문은 그대로이므로, 몇 초 뒤 다시 결제 |
 | `TOO_BUSY` | 503 | Redis 관문 장애 중 한 서버의 MySQL 경로 동시 처리 한도를 넘음. 잠시 뒤 같은 멱등 키로 다시 시도 |
 | `ADMISSION_REQUIRED` | 403 | 주문 요청에 입장 토큰(`X-Admission-Token`)이 없거나, 다른 회원·다른 드롭의 토큰이거나, 서명이 맞지 않음 |
 | `ADMISSION_EXPIRED` | 403 | 입장 후 주문 가능 시간(2분)이 지남. 다시 줄을 서야 함 |
@@ -62,6 +63,7 @@
 | `WAITING` | 줄에서 기다리는 중. `ahead`는 내 앞 인원(0이면 맨 앞) | `pollAfterMs` 뒤 다시 조회 (1~5초, 입장이 가까울수록 짧음) |
 | `ADMITTED` | 입장함 | `admissionToken`을 주문 요청의 `X-Admission-Token` 헤더에 넣어 `admissionExpiresAt` 전에 주문 |
 | `SOLD_OUT` | 줄에 서 있지만 매진 | 품절 안내. 만료·취소로 재고가 돌아오면 같은 자리에서 다시 `WAITING` |
+| `PAUSED` | 줄에 서 있지만 결제사 장애로 입장이 잠시 멈춤 (ADR-017). `ahead`는 그대로, `estimatedWaitSeconds`는 없음 | "결제사 점검 중, 자리는 유지됩니다" 안내 후 `pollAfterMs` 뒤 다시 조회. 결제가 다시 되면 `WAITING` |
 | `EXPIRED` | 입장했지만 주문하지 않고 입장 시간이 지남 | 다시 줄 서기 (맨 뒤에 섬) |
 | `NOT_IN_QUEUE` | 줄에 서지 않음 | 줄 서기 |
 
