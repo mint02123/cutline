@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | 1 | 도메인 코어 (MySQL만으로 정합성 증명, 기준선 측정) | **완료** |
 | 2 | 대기열과 성능 개선 (Redis) | **완료** |
-| 3 | 결제 안정성과 정산 (PG, Kafka, Spring Batch) | 예정 |
+| 3 | 결제 안정성과 정산 (PG, Kafka, Spring Batch) | 진행 중 |
 | 4 | 프론트엔드 (Next.js) | 예정 |
 | 5 | 클라우드 인프라 (Terraform, EKS, ArgoCD, 관측) | 예정 |
 | 6 | 수평 확장과 장애 주입 | 예정 |
@@ -80,7 +80,7 @@ MySQL 하나만으로 드롭 오픈을 받아 낸 기준선입니다. 자세한 
 
 ## 로컬 실행
 ```bash
-docker compose up -d          # MySQL 8.4, Redis 7.4
+docker compose up -d          # MySQL 8.4, Redis 7.4, Kafka 4.1 (KRaft)
 cd backend
 ./gradlew bootRun             # http://localhost:8080/actuator/health
 ./gradlew test                # Testcontainers로 실제 MySQL에서 테스트 (Docker 필요)
@@ -93,7 +93,7 @@ BUYERS=3000 STOCK=1000 ./run-baseline.sh   # DB 초기화 → 앱 기동 → 시
 ```
 
 ## 기술 스택
-Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 · Redis 7.4 (Lua) · Flyway · JUnit 5 · Testcontainers · k6 · GitHub Actions
+Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 · Redis 7.4 (Lua) · Kafka 4.1 · Flyway · JUnit 5 · Testcontainers · k6 · GitHub Actions
 
 ## 문서 지도
 **설계 결정 (ADR)**: 고려한 대안, 결정, 포기한 것
@@ -122,3 +122,4 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [2단계 2-2: Redis 관문 측정](docs/reports/phase2-2-redis-gate.md)
 - [2단계 2-3: 대기열 측정](docs/reports/phase2-queue.md)
 - [2단계 종합: 목표 대비, 측정이 찾은 버그, 남은 한계](docs/reports/phase2-summary.md)
+- [3단계 기준선: Kafka를 같은 기계에 띄운 뒤](docs/reports/phase3-baseline.md)

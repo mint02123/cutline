@@ -29,6 +29,21 @@ spring:
       host: localhost
       port: 6379
       timeout: 500ms
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # 모든 동기화 복제본이 받아야 성공으로 본다. 멱등 프로듀서는 브로커 재시도로 생기는 중복과 순서 뒤바뀜을 막는다.
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # 처리 기록과 같은 트랜잭션에서 반영하고 오프셋은 그 뒤에 커밋한다 (설계 3-2, 소비자 멱등).
+      enable-auto-commit: false
+      auto-offset-reset: earliest
 
 management:
   endpoints:
@@ -77,6 +92,12 @@ cutline:
       # 순번 조회 간격. 예상 대기의 절반마다 묻되 이 범위로 자른다.
       min-ms: 1000
       max-ms: 5000
+  events:
+    # 주문·결제 이벤트 토픽 (설계 3-2). 키 = 주문 ID.
+    topic: cutline.order-events
+    partitions: 6
+    # 로컬·측정용 단일 브로커는 1. 5단계 Strimzi 3대에서는 3으로 올린다.
+    replicas: 1
   pg:
     # fake: 장애 주입이 되는 가짜 PG (1단계). 3단계에서 tosspayments 구현을 추가한다.
     provider: fake
