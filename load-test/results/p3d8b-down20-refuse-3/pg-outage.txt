@@ -1,0 +1,27 @@
+outage_REFUSE_at_ms_after_open: 5085
+recovered_at_ms_after_open: 25106
+payment_APPROVED	540
+payment_FAILED	13
+5222ms circuit State transition from CLOSED to OPEN
+5233ms queue admission paused
+8526ms circuit State transition from OPEN to HALF_OPEN
+8527ms circuit State transition from HALF_OPEN to OPEN
+8528ms queue admission paused
+11531ms circuit State transition from OPEN to HALF_OPEN
+11531ms circuit State transition from HALF_OPEN to OPEN
+11532ms queue admission paused
+14535ms circuit State transition from OPEN to HALF_OPEN
+14536ms circuit State transition from HALF_OPEN to OPEN
+14536ms queue admission paused
+17539ms circuit State transition from OPEN to HALF_OPEN
+17540ms circuit State transition from HALF_OPEN to OPEN
+17541ms queue admission paused
+20544ms circuit State transition from OPEN to HALF_OPEN
+20545ms circuit State transition from HALF_OPEN to OPEN
+20545ms queue admission paused
+23548ms circuit State transition from OPEN to HALF_OPEN
+23549ms circuit State transition from HALF_OPEN to OPEN
+23550ms queue admission paused
+26554ms circuit State transition from OPEN to HALF_OPEN
+26555ms circuit State transition from HALF_OPEN to CLOSED
+26557ms queue admission resumed

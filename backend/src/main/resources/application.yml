@@ -140,14 +140,22 @@ cutline:
         initial-backoff: PT0.2S
         max-backoff: PT2S
     circuit:
-      # 승인 서킷 브레이커 (설계 3-1, ADR-017). 최근 window번 중 응답을 못 받은 비율이 failure-rate%를 넘으면 연다.
-      # 열린 동안은 PG를 부르지 않고 바로 503을 주며, 대기열 입장도 멈춘다. open-for가 지나면 다음 결제 trial-calls건으로 시험한다.
+      # 승인 서킷 브레이커 (설계 3-1, ADR-017). 열린 동안은 PG를 부르지 않고 바로 503을 주며, 대기열 입장도 멈춘다.
       enabled: true
+      # 끝난 호출: 최근 window번 중 응답을 못 받은 비율이 failure-rate%를 넘으면 연다 (최소 minimum-calls번)
       window: 20
       minimum-calls: 10
       failure-rate: 50
-      open-for: PT10S
+      # 끝나지 않은 호출: 진행 중인 승인 중 stall-after보다 오래된 것이 stall-calls건 이상이면 연다 (8일차, 응답 없는 PG 감지).
+      # 승인 시간 초과(10초)의 절반. 정상이지만 느린 PG(고정 3초, 긴 꼬리 p99 약 3초)에서 열리지 않는 것을 측정으로 확인했다.
+      stall-after: PT5S
+      stall-calls: 5
+      # open-for 뒤 탐침이 PG 조회로 trial-calls번 시험해 모두 성공하면 닫는다. 사람의 결제로는 시험하지 않는다.
+      open-for: PT3S
       trial-calls: 3
+      probe:
+        enabled: true
+        interval-ms: 1000
     fake:
       delay-ms: 0             # 응답 지연 (FIXED는 그대로, NORMAL은 평균, LONG_TAIL은 중앙값)
       latency-model: FIXED    # FIXED | NORMAL | LONG_TAIL (로그정규)

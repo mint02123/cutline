@@ -1,0 +1,2 @@
+paid n=90 p50=13 p99=151 max=200
+over_1s n=0 p50=0 max=0

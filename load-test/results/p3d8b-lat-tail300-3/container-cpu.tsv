@@ -1,0 +1,4 @@
+container	cpu_seconds	avg_cores (k6 43.8s)
+cutline-mysql	9.0	0.21
+cutline-redis	1.1	0.02
+cutline-kafka	1.2	0.03
