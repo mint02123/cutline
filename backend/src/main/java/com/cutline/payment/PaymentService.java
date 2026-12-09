@@ -3,9 +3,10 @@ package com.cutline.payment;
 import com.cutline.common.error.CutlineException;
 import com.cutline.common.error.ErrorCode;
 import com.cutline.order.OrderStatus;
-import com.cutline.payment.pg.PaymentGateway;
+import com.cutline.payment.pg.PgClient;
 import com.cutline.payment.pg.PgResult;
 import com.cutline.payment.pg.PgTimeoutException;
+import com.cutline.payment.pg.PgUnavailableException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -35,11 +36,11 @@ public class PaymentService {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
-    private final PaymentGateway gateway;
+    private final PgClient gateway;
     private final PaymentTransitions transitions;
     private final Clock clock;
 
-    PaymentService(JdbcTemplate jdbc, TransactionTemplate tx, PaymentGateway gateway,
+    PaymentService(JdbcTemplate jdbc, TransactionTemplate tx, PgClient gateway,
                    PaymentTransitions transitions, Clock clock) {
         this.jdbc = jdbc;
         this.tx = tx;
@@ -61,6 +62,11 @@ public class PaymentService {
             log.warn("payment result unknown for order {}: {}", orderId, e.getMessage());
             transitions.markUnknown(orderId);
             return new PaymentResult(orderId, OrderStatus.PENDING_PAYMENT, PaymentStatus.UNKNOWN);
+        } catch (PgUnavailableException e) {
+            // 요청이 PG에 닿지 않았으므로 돈은 나가지 않았다. 실패로 확정하고, 사용자는 결제 대기 시간 안에 다시 결제할 수 있다.
+            log.warn("pg unavailable for order {}: {}", orderId, e.getMessage());
+            transitions.markFailed(orderId);
+            throw new CutlineException(ErrorCode.PAYMENT_UNAVAILABLE);
         }
 
         if (result.status() != PgResult.Status.APPROVED) {
@@ -82,12 +88,14 @@ public class PaymentService {
      * 승인됐지만 주문이 이미 끝난(만료·취소·환불) 결제를 PG에서 취소한다. 실패하면 결제가 APPROVED로 남고,
      * 복구 작업이 "APPROVED인데 주문이 PAID가 아닌 결제"를 찾아 다시 취소한다.
      */
-    void refund(long orderId, String paymentKey) {
+    boolean refund(long orderId, String paymentKey) {
         try {
             gateway.cancel(paymentKey, orderId, "order is no longer payable (expired or canceled)");
             transitions.markRefunded(orderId);
+            return true;
         } catch (RuntimeException e) {
-            log.error("refund for order {} failed, reconciler will retry", orderId, e);
+            log.error("refund for order {} failed, reconciler will retry: {}", orderId, e.toString());
+            return false;
         }
     }
 

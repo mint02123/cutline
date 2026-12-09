@@ -1,0 +1,20 @@
+date_utc: 2026-12-09T11:28:11Z
+cpu: 4 x Intel(R) Xeon(R) Processor @ 2.30GHz
+memory_gb: 15
+os: Linux 6.18.44-fc-v1422
+java: openjdk version "21.0.13.1" 2026-11-17
+jvm_heap: 1g
+k6: k6 v1.4.2 (commit/5b725e8a6a, go1.25.4, linux/amd64)
+mysql: 8.4.13
+redis: v=7.4.12
+innodb_buffer_pool_mb: 128
+kafka: apache/kafka:4.1.1 (KRaft single broker, heap 512m)
+hikari_max_pool: 10
+tomcat_max_threads: 200 (default)
+buyers: 3000
+stock: 1000
+script: drop-queue.js
+app_args: (none)
+redis_pause: (none)
+git_commit: 34bd953-dirty
+topology: k6, backend, MySQL, Redis, Kafka all on one host (docker for MySQL, Redis, Kafka)

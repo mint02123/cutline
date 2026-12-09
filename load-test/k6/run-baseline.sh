@@ -9,6 +9,8 @@
 # 사용: BUYERS=3000 STOCK=1000 ./run-baseline.sh [결과폴더이름]
 # 비교 실험: APP_ARGS='--cutline.order.sold-out-precheck=false' 처럼 앱 설정을 덧붙인다 (environment.txt에 기록)
 # Kafka 장애: KAFKA_PAUSE_AT_MS=2000 KAFKA_PAUSE_MS=60000 이면 오픈 2초 뒤 Kafka 컨테이너를 60초 동안 일시 정지한다 (3단계 5일차)
+# PG 장애: PG_OUTAGE_AT_MS=2000 PG_OUTAGE_MS=10000 PG_OUTAGE_MODE=HANG 이면 오픈 2초 뒤 10초 동안 가짜 PG가 응답하지 않는다 (REFUSE는 연결 거부, 3단계 6일차)
+# PG 지연: APP_ARGS='--cutline.pg.fake.delay-ms=300 --cutline.pg.fake.latency-model=LONG_TAIL --cutline.pg.fake.latency-spread=1.0'
 # Redis 장애: REDIS_PAUSE_AT_MS=2000 REDIS_PAUSE_MS=3000 이면 오픈 2초 뒤 Redis 컨테이너를 3초 동안 일시 정지한다 (ADR-010)
 # Kafka: 기본은 KAFKA=on (3단계부터 Kafka가 같은 기계에서 돈다). KAFKA=off면 컨테이너를 멈추고 잰다 (2단계와 같은 조건).
 # 대기열 측정: SCRIPT=drop-queue.js 이면 줄 서기 → 입장 → 주문 순서로 돌고, 도착 순서와 구매 성공의 일치율(fairness.txt)을 남긴다
@@ -130,6 +132,31 @@ if [ -n "$KAFKA_PAUSE_AT_MS" ]; then
   KAFKA_PAUSER_PID=$!
 fi
 
+# PG 장애 (3단계 6일차): PG_OUTAGE_AT_MS=2000 PG_OUTAGE_MS=10000 PG_OUTAGE_MODE=HANG|REFUSE
+# 가짜 PG를 /internal/fake-pg 로 장애 상태로 바꿨다가 되돌린다. HANG은 응답 없는 PG(타임아웃까지 기다림), REFUSE는 연결 거부(즉시 실패).
+PG_OUTAGE_AT_MS=${PG_OUTAGE_AT_MS:-}
+PG_OUTAGE_MS=${PG_OUTAGE_MS:-10000}
+PG_OUTAGE_MODE=${PG_OUTAGE_MODE:-HANG}
+if [ -n "$PG_OUTAGE_AT_MS" ]; then
+  WARMUP_DROP_P=$(mysql_root cutline -e "SELECT COALESCE(MAX(id), 0) FROM drop_event")
+  (
+    for _ in $(seq 1 600); do
+      OPENS=$(mysql_root cutline -e "SELECT FLOOR(UNIX_TIMESTAMP(opens_at) * 1000) FROM drop_event WHERE id > $WARMUP_DROP_P ORDER BY id LIMIT 1")
+      [ -n "$OPENS" ] && break
+      sleep 0.1
+    done
+    WAIT_MS=$((OPENS + PG_OUTAGE_AT_MS - $(date +%s%3N)))
+    [ "$WAIT_MS" -gt 0 ] && sleep "$(awk "BEGIN {print $WAIT_MS / 1000}")"
+    curl -sf -X PUT localhost:8080/internal/fake-pg -H 'Content-Type: application/json' \
+      -d "{\"outage\":\"$PG_OUTAGE_MODE\"}" >/dev/null
+    echo "outage_${PG_OUTAGE_MODE}_at_ms_after_open: $(( $(date +%s%3N) - OPENS ))" > "$OUT/pg-outage.txt"
+    sleep "$(awk "BEGIN {print $PG_OUTAGE_MS / 1000}")"
+    curl -sf -X PUT localhost:8080/internal/fake-pg -H 'Content-Type: application/json' -d '{"outage":"NONE"}' >/dev/null
+    echo "recovered_at_ms_after_open: $(( $(date +%s%3N) - OPENS ))" >> "$OUT/pg-outage.txt"
+  ) &
+  PG_OUTAGE_PID=$!
+fi
+
 # 1초마다 미발행 아웃박스 수, 가장 오래된 미발행 이벤트의 나이, 원장 줄 수를 기록한다 (오픈 기준 ms). 원장 소비가 끝날 때까지 돈다.
 (
   while [ ! -f "$OUT/.sampler-stop" ]; do
@@ -173,6 +200,15 @@ if [ -n "${KAFKA_PAUSER_PID:-}" ]; then
   wait "$KAFKA_PAUSER_PID" || true
   docker unpause cutline-kafka >/dev/null 2>&1 || true
   cat "$OUT/kafka-pause.txt"
+fi
+
+if [ -n "${PG_OUTAGE_PID:-}" ]; then
+  wait "$PG_OUTAGE_PID" || true
+  curl -sf -X PUT localhost:8080/internal/fake-pg -H 'Content-Type: application/json' -d '{"outage":"NONE"}' >/dev/null || true
+  # k6가 끝난 직후의 측정 드롭 결제 상태 (UNKNOWN은 이후 복구 작업이 조회로 확정한다)
+  mysql_root cutline -e "SELECT CONCAT('payment_', p.status), COUNT(*) FROM payment p JOIN orders o ON o.id = p.order_id
+    WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) GROUP BY p.status" >> "$OUT/pg-outage.txt"
+  cat "$OUT/pg-outage.txt"
 fi
 
 if [ "$SCRIPT" = "drop-queue.js" ]; then
@@ -300,6 +336,9 @@ cat "$OUT/sellout.txt"
   echo "app_args: ${QUEUE_ARGS:+$QUEUE_ARGS }${APP_ARGS:-(none)}"
   if [ -n "$KAFKA_PAUSE_AT_MS" ]; then
     echo "kafka_pause: at ${KAFKA_PAUSE_AT_MS}ms after open for ${KAFKA_PAUSE_MS}ms"
+  fi
+  if [ -n "$PG_OUTAGE_AT_MS" ]; then
+    echo "pg_outage: $PG_OUTAGE_MODE at ${PG_OUTAGE_AT_MS}ms after open for ${PG_OUTAGE_MS}ms"
   fi
   if [ -n "$REDIS_PAUSE_AT_MS" ]; then
     echo "redis_pause: at ${REDIS_PAUSE_AT_MS}ms after open for ${REDIS_PAUSE_MS}ms"

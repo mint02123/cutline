@@ -112,6 +112,7 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [013 재고 행 분할은 하지 않고 6단계로 미룸](docs/adr/0013-defer-stock-row-split.md)
 - [014 아웃박스 릴레이는 폴링으로, 여러 대는 SKIP LOCKED + 주문별 앞선 이벤트 확인으로](docs/adr/0014-outbox-polling-relay.md)
 - [015 소비자 멱등은 처리 기록 테이블로, 원장 반영과 같은 트랜잭션에](docs/adr/0015-consumer-idempotency-table.md)
+- [016 PG 호출은 종류마다 시간 초과를 따로 두고, 재시도는 조회·취소만](docs/adr/0016-pg-timeouts-and-retries.md)
 
 **트러블슈팅**: 재현 → 원인 → 해결 → 검증
 - [001 MySQL CHECK 제약 위반이 DataIntegrityViolationException으로 잡히지 않음](docs/troubleshooting/001-mysql-check-constraint-not-translated.md)
@@ -129,3 +130,4 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [3단계 3일차: 폴링 릴레이 (순서 버그, 발행 지연)](docs/reports/phase3-relay.md)
 - [3단계 4일차: 소비자 멱등과 정산 원장](docs/reports/phase3-ledger.md)
 - [3단계 5일차: 이벤트 지연과 Kafka 60초 다운 (스케줄러 스레드 공유 문제)](docs/reports/phase3-event-lag.md)
+- [3단계 6일차: PG 호출 시간 초과와 재시도 (PG 10초 장애)](docs/reports/phase3-pg-timeouts.md)
