@@ -1,0 +1,6 @@
+outage_HANG_at_ms_after_open: 2024
+recovered_at_ms_after_open: 12036
+APPROVED	207
+FAILED	200
+UNKNOWN	540
+# 위 payment 상태 수는 워밍업 드롭(500명)까지 포함한다. 이 실행 뒤 스크립트를 측정 드롭만 세도록 고쳤다.
