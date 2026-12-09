@@ -110,6 +110,7 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [011 요청 처리는 가상 스레드로](docs/adr/0011-virtual-threads-for-request-handling.md)
 - [012 대기열은 sorted set, 입장은 서명 토큰, Redis 장애 시 줄을 건너뜀](docs/adr/0012-queue-sorted-set-and-signed-admission.md)
 - [013 재고 행 분할은 하지 않고 6단계로 미룸](docs/adr/0013-defer-stock-row-split.md)
+- [014 아웃박스 릴레이는 폴링으로, 여러 대는 SKIP LOCKED + 주문별 앞선 이벤트 확인으로](docs/adr/0014-outbox-polling-relay.md)
 
 **트러블슈팅**: 재현 → 원인 → 해결 → 검증
 - [001 MySQL CHECK 제약 위반이 DataIntegrityViolationException으로 잡히지 않음](docs/troubleshooting/001-mysql-check-constraint-not-translated.md)
@@ -124,3 +125,4 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [2단계 종합: 목표 대비, 측정이 찾은 버그, 남은 한계](docs/reports/phase2-summary.md)
 - [3단계 기준선: Kafka를 같은 기계에 띄운 뒤](docs/reports/phase3-baseline.md)
 - [3단계 2일차: 아웃박스 기록 비용](docs/reports/phase3-outbox-cost.md)
+- [3단계 3일차: 폴링 릴레이 (순서 버그, 발행 지연)](docs/reports/phase3-relay.md)

@@ -59,6 +59,10 @@ WHERE COALESCE(e.placed, 0) <> 1
    OR COALESCE(e.refunded, 0) <> (o.status = 'REFUNDED')
    OR COALESCE(e.payment_canceled, 0) <> (COALESCE(p.status, '') = 'CANCELED');
 
+-- [outbox_published] 트래픽이 멈춘 뒤 미발행 아웃박스 이벤트가 없다 (릴레이가 켜진 경우, ADR-014).
+SELECT CONCAT('outbox ', id, ' order ', aggregate_id, ' ', event_type, ': unpublished since ', occurred_at)
+FROM outbox_event WHERE published_at IS NULL ORDER BY id LIMIT 20;
+
 -- [gate_tokens_within_stock] Redis 관문 토큰 <= MySQL 남은 재고 (ADR-009). SQL이 아니라 Redis와 비교한다.
 -- 판매 예정·판매 중인 드롭 목록을 뽑은 뒤, 각 드롭에 대해 redis-cli HGET 'gate:{<id>}' stock 값이 remaining_qty 이하인지 본다.
 SELECT id, remaining_qty FROM drop_event WHERE status IN ('SCHEDULED', 'OPEN');

@@ -161,6 +161,25 @@ mysql_root -e "
          LEFT(REPLACE(DIGEST_TEXT, '\n', ' '), 140)
   FROM performance_schema.events_statements_summary_by_digest
   WHERE SCHEMA_NAME = 'cutline' ORDER BY SUM_TIMER_WAIT DESC LIMIT 12" > "$OUT/statement-digest.tsv"
+# 아웃박스 릴레이가 밀린 이벤트를 다 보낼 때까지 기다린다 (최대 30초). 체커 규칙 outbox_published는 미발행 행이 없어야 통과한다.
+DRAIN_START=$(date +%s%3N)
+# 릴레이를 끈 비교 측정에서는 기다려도 줄지 않으므로 건너뛴다.
+case "${APP_ARGS:-}" in *outbox.relay.enabled=false*) DRAIN_TRIES=1 ;; *) DRAIN_TRIES=60 ;; esac
+for _ in $(seq 1 "$DRAIN_TRIES"); do
+  UNPUBLISHED=$(mysql_root cutline -e "SELECT COUNT(*) FROM outbox_event WHERE published_at IS NULL" 2>/dev/null || echo 0)
+  [ "${UNPUBLISHED:-0}" = "0" ] && break
+  sleep 0.5
+done
+# 커밋부터 발행 표시까지 걸린 시간 (측정 대상 드롭). 소비까지의 지연은 5일차에 소비자 쪽에서 잰다.
+mysql_root cutline -e "
+  SELECT COUNT(*), ROUND(AVG(lag_ms)), MAX(lag_ms) FROM (
+    SELECT TIMESTAMPDIFF(MICROSECOND, e.occurred_at, e.published_at) / 1000 AS lag_ms
+    FROM outbox_event e JOIN orders o ON o.id = e.aggregate_id AND e.aggregate_type = 'order'
+    WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) AND e.published_at IS NOT NULL) t" 2>/dev/null \
+  | awk -v u="${UNPUBLISHED:-0}" -v w="$(( $(date +%s%3N) - DRAIN_START ))" \
+      '{printf "published: %s\navg_publish_lag_ms: %s\nmax_publish_lag_ms: %s\nunpublished_after_wait: %s\ndrain_wait_ms: %s\n", $1, $2, $3, u, w}' \
+  > "$OUT/outbox-relay.txt" || true
+cat "$OUT/outbox-relay.txt" 2>/dev/null || true
 curl -s localhost:8080/internal/consistency > "$OUT/consistency.json"
 # 측정 대상 드롭의 아웃박스 이벤트 수 (3단계). 상태 전이마다 1건이어야 한다 (체커 규칙 order_events_recorded).
 mysql_root cutline -e "

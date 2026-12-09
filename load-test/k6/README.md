@@ -29,6 +29,8 @@ BUYERS=3000 STOCK=1000 ./run-baseline.sh b3000-s1000-pool10
 측정이 끝나면 `container-cpu.tsv`에 k6가 도는 동안 MySQL·Redis·Kafka 컨테이너가 쓴 CPU(코어·초, 평균 코어 수)를 남긴다.
 k6·앱과 같은 4 vCPU를 나눠 쓰는 몫을 보기 위해서다.
 
+3단계 3일차부터는 정합성 체커를 돌리기 전에 아웃박스 릴레이가 밀린 이벤트를 다 보낼 때까지 최대 30초 기다리고, `outbox-relay.txt`에 발행 건수, 커밋부터 발행 표시까지의 평균·최대 지연, 남은 미발행 행 수, 기다린 시간을 남긴다 (릴레이를 끈 측정은 기다리지 않는다).
+
 `drop-rush.js`는 대기열을 거치지 않으므로 `run-baseline.sh`가 앱을 `--cutline.queue.enforce-admission=false`로 띄운다
 (주문 API가 입장 토큰을 요구하지 않음). 2-1, 2-2 측정과 같은 조건이다.
 
