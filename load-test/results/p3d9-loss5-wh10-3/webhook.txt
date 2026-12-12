@@ -1,0 +1,5 @@
+outcome_APPLIED 34
+outcome_COALESCED 379
+outcome_NO_CHANGE 7587
+process_lag_ms n=8000 p50=239 p95=1030 max=1863
+applied_settle_ms n=34 p50=656 p95=1135 max=1358

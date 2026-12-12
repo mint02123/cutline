@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -48,6 +49,10 @@ public class FakePaymentGateway implements PaymentGateway {
     private record Charge(String paymentKey, long amount, boolean canceled) {
     }
 
+    /** PG 쪽 상태 변화 (승인됨, 취소됨). 실제 PG라면 이때 웹훅을 보낸다 ({@link FakePgWebhookSender}). */
+    public record StatusChange(long orderId, String paymentKey, PgResult.Status status, long amount) {
+    }
+
     private final Map<Long, Charge> charges = new ConcurrentHashMap<>();
     private final Map<Long, AtomicInteger> chargeCounts = new ConcurrentHashMap<>();
     private final AtomicInteger cancelCalls = new AtomicInteger();
@@ -67,6 +72,7 @@ public class FakePaymentGateway implements PaymentGateway {
     private volatile LongConsumer beforeApprove = orderId -> { };
     private volatile boolean cancelFails;
     private volatile boolean inquiryFails;
+    private volatile Consumer<StatusChange> statusListener = change -> { };
 
     public FakePaymentGateway(PgCallPolicy policy,
                               @Value("${cutline.pg.fake.delay-ms:0}") long delayMs,
@@ -128,7 +134,14 @@ public class FakePaymentGateway implements PaymentGateway {
         if (cancelFails || cancelFailuresLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             throw new PgTimeoutException("fake pg: cancel timed out, order " + orderId);
         }
-        charges.computeIfPresent(orderId, (id, c) -> new Charge(c.paymentKey(), c.amount(), true));
+        boolean[] changed = {false};
+        Charge after = charges.computeIfPresent(orderId, (id, c) -> {
+            changed[0] = !c.canceled();
+            return new Charge(c.paymentKey(), c.amount(), true);
+        });
+        if (changed[0]) {
+            statusListener.accept(new StatusChange(orderId, after.paymentKey(), PgResult.Status.CANCELED, after.amount()));
+        }
         if (timedOut) {
             throw new PgTimeoutException("fake pg: cancel took longer than the response timeout, order " + orderId);
         }
@@ -136,10 +149,15 @@ public class FakePaymentGateway implements PaymentGateway {
 
     /** 같은 주문의 두 번째 승인은 새로 돈을 빼지 않고 처음 결과를 돌려준다. 취소된 건은 거절한다. */
     private PgResult charge(String paymentKey, long orderId, long amount) {
+        boolean[] created = {false};
         Charge charge = charges.computeIfAbsent(orderId, id -> {
             chargeCounts.computeIfAbsent(id, k -> new AtomicInteger()).incrementAndGet();
+            created[0] = true;
             return new Charge(paymentKey, amount, false);
         });
+        if (created[0]) {
+            statusListener.accept(new StatusChange(orderId, paymentKey, PgResult.Status.APPROVED, amount));
+        }
         if (charge.canceled()) {
             return PgResult.of(PgResult.Status.DECLINED, charge.paymentKey(), charge.amount());
         }
@@ -251,6 +269,20 @@ public class FakePaymentGateway implements PaymentGateway {
     /** 승인 처리 직전에 끼워 넣을 동작. "PG 호출 도중 만료" 같은 경합을 순서대로 재현할 때 쓴다. */
     public void beforeApprove(LongConsumer hook) {
         this.beforeApprove = hook;
+    }
+
+    /** 상태가 바뀔 때마다 부른다 (웹훅 보내기). {@link #reset}으로 지워지지 않는다. */
+    public void onStatusChange(Consumer<StatusChange> listener) {
+        this.statusListener = listener;
+    }
+
+    /** 테스트용: PG 쪽에서만 취소한다 (가맹점 관리 화면에서 취소한 상황). 웹훅도 보낸다. */
+    public void cancelAtPg(long orderId) {
+        Charge before = charges.get(orderId);
+        if (before != null && !before.canceled()) {
+            charges.put(orderId, new Charge(before.paymentKey(), before.amount(), true));
+            statusListener.accept(new StatusChange(orderId, before.paymentKey(), PgResult.Status.CANCELED, before.amount()));
+        }
     }
 
     public void failCancels(boolean fail) {

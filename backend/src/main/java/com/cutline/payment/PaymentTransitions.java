@@ -77,9 +77,12 @@ class PaymentTransitions {
                 WHERE order_id = ? AND status IN ('REQUESTED', 'UNKNOWN')""", now(), orderId);
     }
 
-    /** PG 취소가 끝난 뒤 기록한다. 주문이 PAID인 결제는 이 경로로 취소하지 않는다(환불은 별도 흐름). */
-    void markRefunded(long orderId) {
-        tx.executeWithoutResult(status -> {
+    /**
+     * PG 취소가 끝난 뒤 기록한다. 주문이 PAID인 결제는 이 경로로 취소하지 않는다(환불은 별도 흐름).
+     * 이번 호출로 바뀌었으면 true.
+     */
+    boolean markRefunded(long orderId) {
+        return Boolean.TRUE.equals(tx.execute(status -> {
             lockOrder(orderId);
             Timestamp now = now();
             int canceled = jdbc.update("""
@@ -91,7 +94,8 @@ class PaymentTransitions {
                         "SELECT pg_payment_key FROM payment WHERE order_id = ?", String.class, orderId);
                 events.paymentCanceled(orderId, paymentKey, now.toInstant());
             }
-        });
+            return canceled == 1;
+        }));
     }
 
     PaymentResult current(long orderId) {
