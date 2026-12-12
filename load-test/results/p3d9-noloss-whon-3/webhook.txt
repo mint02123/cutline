@@ -1,0 +1,3 @@
+outcome_NO_CHANGE 789
+process_lag_ms n=789 p50=120 p95=371 max=697
+applied_settle_ms n=0
