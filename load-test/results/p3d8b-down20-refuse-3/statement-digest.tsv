@@ -1,0 +1,12 @@
+1000	35.05	147.95	34703.1	UPDATE `drop_event` SET `remaining_qty` = `remaining_qty` - ? WHERE `id` = ? AND STATUS IN (...) AND `opens_at` <= ? AND `remaining_qty` >= 
+4832	0.49	6.2	0	COMMIT
+9664	0.08	5.54	0	SET `autocommit` = ?
+1540	0.24	3.18	2.2	INSERT INTO `outbox_event` ( `event_id` , `aggregate_type` , `aggregate_id` , `event_type` , `payload` , `occurred_at` ) VALUES (...)
+1000	0.28	3.19	1	UPDATE `idempotency_key` SET STATUS = ? , `response_status` = ? , `response_body` = ? WHERE `member_id` = ? AND `idem_key` = ?
+1000	0.26	9.71	1.3	INSERT INTO `member_drop_quota` ( `drop_id` , `member_id` , `used_qty` ) VALUES (...) AS `incoming` ON DUPLICATE KEY UPDATE `used_qty` = IF 
+1000	0.25	4.34	1.3	INSERT INTO `orders` ( `amount` , `created_at` , `drop_id` , `hold_expires_at` , `member_id` , `qty` , STATUS , `updated_at` , `version` ) V
+1000	0.22	3.48	1.5	SELECT `d` . `per_member_limit` , `d` . `hold_minutes` , `d` . `status` , `d` . `opens_at` , `d` . `remaining_qty` , `p` . `price` , `p` . `
+882	0.25	3.1	2	SELECT `de1_0` . `id` , `de1_0` . `created_at` , `de1_0` . `hold_minutes` , `de1_0` . `opens_at` , `de1_0` . `per_member_limit` , `de1_0` . 
+1000	0.2	2.34	1.5	INSERT INTO `idempotency_key` ( `member_id` , `idem_key` , `request_hash` , STATUS , `created_at` ) VALUES (...)
+540	0.33	3.45	0.5	UPDATE `orders` SET STATUS = ? , `version` = `version` + ? , `updated_at` = ? WHERE `id` = ? AND STATUS = ?
+63	2.78	77.05	157.8	UPDATE `drop_event` SET STATUS = ? WHERE STATUS = ? AND `opens_at` <= ?

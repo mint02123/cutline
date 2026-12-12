@@ -1,0 +1,6 @@
+outage_HANG_at_ms_after_open: 5027
+recovered_at_ms_after_open: 25041
+payment_APPROVED	74
+payment_UNKNOWN	704
+15184ms circuit State transition from CLOSED to OPEN
+15191ms queue admission paused

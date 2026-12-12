@@ -1,0 +1,5 @@
+published: 1816
+avg_publish_lag_ms: 138
+max_publish_lag_ms: 1031.5150
+unpublished_after_wait: 0
+drain_wait_ms: 94

@@ -1,0 +1,3 @@
+type	count	gross	fee	payout	avg_lag_ms	max_lag_ms
+SALE	74	16206000	1620600	14585400	513	1490
+# consistency_wait_ms: 38245

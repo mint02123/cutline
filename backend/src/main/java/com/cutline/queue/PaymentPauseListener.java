@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
  * 결제할 수 없는 사람을 더 들여보내면 주문만 하고 결제에서 막혀, 재고가 결제 대기 시간 동안 묶이기 때문이다.
  *
  * <p>신호는 Redis에 둔다. 서킷은 서버마다 따로 있으므로 한 서버의 서킷이 열려도 모든 서버의 입장 스케줄러가 멈춰야 한다.
+ * 열려 있는 동안은 탐침이 1초마다 신호를 다시 적어 만료 시간을 늘린다. 서버가 죽으면 신호는 만료로 사라진다.
  */
 @Component
 class PaymentPauseListener {
@@ -27,6 +28,9 @@ class PaymentPauseListener {
     void on(PgCircuitStateChanged event) {
         try {
             store.setPaymentsPaused(event.open(), event.openFor());
+            if (event.renewal()) {
+                return;
+            }
             log.warn("queue admission {} (pg approve circuit {})", event.open() ? "paused" : "resumed",
                     event.open() ? "open" : "closed");
         } catch (QueueUnavailableException e) {

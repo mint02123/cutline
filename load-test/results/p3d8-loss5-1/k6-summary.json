@@ -1,0 +1,427 @@
+{
+  "metrics": {
+    "http_req_duration": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "med": 19.489417500000002,
+        "p(90)": 265.6358517,
+        "p(95)": 326.38973725,
+        "p(99)": 356.7039667,
+        "max": 668.000417,
+        "avg": 75.6373997056835,
+        "min": 0.396906
+      }
+    },
+    "http_req_waiting": {
+      "contains": "time",
+      "values": {
+        "avg": 74.56733112758933,
+        "min": 0.352561,
+        "med": 18.6461955,
+        "p(90)": 265.4720525000001,
+        "p(95)": 324.909173,
+        "p(99)": 354.08278702,
+        "max": 667.968739
+      },
+      "type": "trend"
+    },
+    "http_req_sending": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(95)": 2.967901249999987,
+        "p(99)": 19.947857930000005,
+        "max": 193.971099,
+        "avg": 0.8663003673530808,
+        "min": 0.002392,
+        "med": 0.013763000000000001,
+        "p(90)": 0.44278080000000264
+      }
+    },
+    "data_received": {
+      "values": {
+        "count": 4750847,
+        "rate": 115343.44529057406
+      },
+      "type": "counter",
+      "contains": "data"
+    },
+    "sold_out_in_line": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 1998,
+        "rate": 48.50844569201386
+      }
+    },
+    "data_sent": {
+      "type": "counter",
+      "contains": "data",
+      "values": {
+        "count": 2622202,
+        "rate": 63663.1347900351
+      }
+    },
+    "iterations": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 3000,
+        "rate": 72.83550404206285
+      }
+    },
+    "http_req_blocked": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "min": 0.000539,
+        "med": 0.004389,
+        "p(90)": 0.5729875000000012,
+        "p(95)": 7.579357199999984,
+        "p(99)": 1009.6686929,
+        "max": 1036.854631,
+        "avg": 15.01204797928706
+      }
+    },
+    "checks": {
+      "contains": "default",
+      "values": {
+        "rate": 0.9910806886538063,
+        "passes": 4778,
+        "fails": 43
+      },
+      "thresholds": {
+        "rate==1": {
+          "ok": false
+        }
+      },
+      "type": "rate"
+    },
+    "payment_latency": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(90)": 131.43456820000003,
+        "p(95)": 215.96725999999998,
+        "p(99)": 338.14455852,
+        "max": 492.39972,
+        "avg": 47.96878780981596,
+        "min": 3.789298,
+        "med": 21.466782
+      }
+    },
+    "sold_out_after_admit": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 2,
+        "rate": 0.04855700269470857
+      }
+    },
+    "http_req_connecting": {
+      "contains": "time",
+      "values": {
+        "p(90)": 0.44310770000000105,
+        "p(95)": 7.081138599999958,
+        "p(99)": 1009.62455292,
+        "max": 1036.835912,
+        "avg": 14.938164611933997,
+        "min": 0,
+        "med": 0
+      },
+      "type": "trend"
+    },
+    "http_reqs": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 16608,
+        "rate": 403.21735037685994
+      }
+    },
+    "http_req_tls_handshaking": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "min": 0,
+        "med": 0,
+        "p(90)": 0,
+        "p(95)": 0,
+        "p(99)": 0,
+        "max": 0,
+        "avg": 0
+      }
+    },
+    "vus_max": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 3000,
+        "min": 3000,
+        "max": 3000
+      }
+    },
+    "queue_status_latency": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 17.306147213863937,
+        "min": 0.396906,
+        "med": 3.251234,
+        "p(90)": 61.261798,
+        "p(95)": 72.31809899999999,
+        "p(99)": 91.082146,
+        "max": 208.028941
+      }
+    },
+    "iteration_duration": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "med": 37254.6760595,
+        "p(90)": 40912.9500179,
+        "p(95)": 40986.69418455,
+        "p(99)": 41047.56836459,
+        "max": 41077.779304,
+        "avg": 36931.41633650594,
+        "min": 26196.262727
+      }
+    },
+    "http_req_duration{expected_response:true}": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 75.6373997056835,
+        "min": 0.396906,
+        "med": 19.489417500000002,
+        "p(90)": 265.6358517,
+        "p(95)": 326.38973725,
+        "p(99)": 356.7039667,
+        "max": 668.000417
+      }
+    },
+    "payments_rejected": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 42,
+        "rate": 1.0196970565888799
+      }
+    },
+    "vus": {
+      "values": {
+        "value": 970,
+        "min": 970,
+        "max": 3000
+      },
+      "type": "gauge",
+      "contains": "default"
+    },
+    "orders_created": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 1000,
+        "rate": 24.278501347354286
+      }
+    },
+    "http_req_failed": {
+      "type": "rate",
+      "contains": "default",
+      "values": {
+        "rate": 0,
+        "passes": 0,
+        "fails": 16608
+      },
+      "thresholds": {
+        "rate==0": {
+          "ok": true
+        }
+      }
+    },
+    "payments_paid": {
+      "values": {
+        "count": 773,
+        "rate": 18.76728154150486
+      },
+      "type": "counter",
+      "contains": "default"
+    },
+    "order_latency_created": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(99)": 609.5409408899999,
+        "max": 668.000417,
+        "avg": 128.898087129,
+        "min": 4.626435,
+        "med": 79.7201175,
+        "p(90)": 324.20604650000007,
+        "p(95)": 443.0728356999999
+      }
+    },
+    "queue_join_latency": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 219.12467119433308,
+        "min": 2.22481,
+        "med": 265.94172100000003,
+        "p(90)": 343.7658151,
+        "p(95)": 350.4619727,
+        "p(99)": 367.27144271,
+        "max": 400.644813
+      }
+    },
+    "order_latency_sold_out": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "p(90)": 7.403128000000001,
+        "p(95)": 7.4545065,
+        "p(99)": 7.4956093,
+        "max": 7.505885,
+        "avg": 6.992100000000001,
+        "min": 6.478315,
+        "med": 6.992100000000001
+      }
+    },
+    "click_to_admit": {
+      "values": {
+        "avg": 5507.016966067864,
+        "min": 1134,
+        "med": 5368,
+        "p(90)": 9080.6,
+        "p(95)": 10246.99999999999,
+        "p(99)": 10853.75,
+        "max": 10886
+      },
+      "type": "trend",
+      "contains": "time"
+    },
+    "click_to_sold_out": {
+      "values": {
+        "p(95)": 15745,
+        "p(99)": 16197.02,
+        "max": 16235,
+        "avg": 13939.262,
+        "min": 10891,
+        "med": 14811.5,
+        "p(90)": 15670
+      },
+      "type": "trend",
+      "contains": "time"
+    },
+    "queue_polls": {
+      "values": {
+        "rate": 234.3118165033162,
+        "count": 9651
+      },
+      "type": "counter",
+      "contains": "default"
+    },
+    "http_req_receiving": {
+      "contains": "time",
+      "values": {
+        "p(99)": 2.6705847500000064,
+        "max": 119.237339,
+        "avg": 0.203768210741811,
+        "min": 0.00556,
+        "med": 0.022816,
+        "p(90)": 0.16252690000000014,
+        "p(95)": 0.3722821
+      },
+      "type": "trend"
+    }
+  },
+  "setup_data": {
+    "dropId": 2,
+    "opensAt": 1796823577000
+  },
+  "root_group": {
+    "path": "",
+    "id": "d41d8cd98f00b204e9800998ecf8427e",
+    "groups": [
+      {
+        "name": "setup",
+        "path": "::setup",
+        "id": "5c0f8025f7e0b6654089e5b00e950f1a",
+        "groups": [],
+        "checks": [
+            {
+              "id": "5fd1714eb67a75b4e15a2d1e4854add1",
+              "passes": 1,
+              "fails": 0,
+              "name": "drop created",
+              "path": "::setup::drop created"
+            }
+          ]
+      },
+      {
+        "name": "teardown",
+        "path": "::teardown",
+        "id": "a8a9942382e8ffe2e56ef29e664b8229",
+        "groups": [],
+        "checks": [
+            {
+              "path": "::teardown::consistency checker passes",
+              "id": "ef8331c33e780372aacf0518b399905d",
+              "passes": 0,
+              "fails": 1,
+              "name": "consistency checker passes"
+            }
+          ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "joined queue",
+        "path": "::joined queue",
+        "id": "dd3cd581f7a43409c67dc3fb2c03ac67",
+        "passes": 3000,
+        "fails": 0
+      },
+      {
+        "passes": 1002,
+        "fails": 0,
+        "name": "admitted",
+        "path": "::admitted",
+        "id": "fa409dc6cdd23bf3c049d9d215ed827c"
+      },
+      {
+        "path": "::payment confirmed",
+        "id": "58acb56b75b412adb34f3e7afbf9da53",
+        "passes": 773,
+        "fails": 42,
+        "name": "payment confirmed"
+      },
+      {
+        "fails": 0,
+        "name": "order rejected only for a known reason",
+        "path": "::order rejected only for a known reason",
+        "id": "bc3216f45a7786e1b2f39423000261da",
+        "passes": 2
+      }
+    ],
+    "name": ""
+  },
+  "options": {
+    "summaryTrendStats": [
+      "avg",
+      "min",
+      "med",
+      "p(90)",
+      "p(95)",
+      "p(99)",
+      "max"
+    ],
+    "summaryTimeUnit": "",
+    "noColor": false
+  },
+  "state": {
+    "isStdErrTTY": false,
+    "testRunDurationMs": 41188.703771,
+    "isStdOutTTY": false
+  }
+}

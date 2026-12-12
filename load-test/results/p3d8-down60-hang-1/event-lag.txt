@@ -1,0 +1,2 @@
+publish_lag_ms n=1109 p50=143 p95=503 p99=669 max=734
+ledger_lag_ms n=109 p50=751 p95=1437 p99=1538 max=1559

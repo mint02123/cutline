@@ -1,0 +1,4 @@
+acquire_count: 6565.0
+acquire_total_time: 156.218640011
+acquire_max: 0.719625377
+pool_pending_max: 65
