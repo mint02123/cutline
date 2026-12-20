@@ -24,7 +24,7 @@ import org.springframework.transaction.PlatformTransactionManager;
  * 일별 정산 배치 (3단계 설계 3-3, ADR-020). 파라미터는 영업일 하나(businessDate)이고, 같은 날은 같은 잡 인스턴스다.
  *
  * <ol>
- *   <li>{@code settleSellers}: 그날 원장을 판매자별로 묶어 읽고(리더), 이월을 반영해 {@code seller_settlement}에 쓴다. 청크마다 커밋.</li>
+ *   <li>{@code settleSellers}: 그날 원장이 있는 판매자 번호를 읽고(리더), 청크마다 그 판매자들의 원장 합과 이월을 한 번에 읽어 {@code seller_settlement}에 쓴다.</li>
  *   <li>{@code closeDay}: 정산 합 = 원장 합을 확인하고 {@code settlement_day}를 써서 그날을 닫는다.</li>
  * </ol>
  *
@@ -44,10 +44,10 @@ class DailySettlementJobConfig {
 
     @Bean
     Step settleSellers(JobRepository jobs, PlatformTransactionManager tx,
-                       JdbcPagingItemReader<SellerDayTotals> sellerDayReader, SellerSettlementWriter sellerSettlementWriter,
+                       JdbcPagingItemReader<Long> sellerDayReader, SellerSettlementWriter sellerSettlementWriter,
                        @Value("${cutline.settlement.batch.chunk-size:500}") int chunkSize) {
         return new StepBuilder("settleSellers", jobs)
-                .<SellerDayTotals, SellerDayTotals>chunk(chunkSize)
+                .<Long, Long>chunk(chunkSize)
                 .reader(sellerDayReader)
                 .writer(sellerSettlementWriter)
                 .transactionManager(tx)
@@ -61,24 +61,22 @@ class DailySettlementJobConfig {
 
     @Bean
     @StepScope
-    JdbcPagingItemReader<SellerDayTotals> sellerDayReader(
+    JdbcPagingItemReader<Long> sellerDayReader(
             DataSource dataSource,
             @Value("#{jobParameters['" + BUSINESS_DATE + "']}") LocalDate businessDate,
             @Value("${cutline.settlement.batch.chunk-size:500}") int chunkSize) throws Exception {
-        return new JdbcPagingItemReaderBuilder<SellerDayTotals>()
+        // 판매자 번호만 읽는다. DISTINCT + seller_id > 마지막 값 + LIMIT은 인덱스 (business_date, seller_id)를 따라가다 멈춘다.
+        // GROUP BY로 합계까지 읽으면 페이징 리더가 파생 테이블로 감싸 페이지마다 그날 원장 전체를 묶는다 (13일차 측정).
+        return new JdbcPagingItemReaderBuilder<Long>()
                 .name("sellerDayReader")
                 .dataSource(dataSource)
-                .selectClause("""
-                        SELECT seller_id, SUM(entry_type = 'SALE') AS sale_count, SUM(entry_type = 'REFUND') AS refund_count,
-                               SUM(gross_amount) AS gross, SUM(fee_amount) AS fee, SUM(payout_amount) AS net""")
+                .selectClause("SELECT DISTINCT seller_id")
                 .fromClause("FROM settlement_entry")
                 .whereClause("WHERE business_date = :businessDate")
-                .groupClause("GROUP BY seller_id")
                 .sortKeys(Map.of("seller_id", Order.ASCENDING))
                 .parameterValues(Map.of("businessDate", Date.valueOf(businessDate)))
                 .pageSize(chunkSize)
-                .rowMapper((rs, i) -> new SellerDayTotals(rs.getLong("seller_id"), rs.getInt("sale_count"),
-                        rs.getInt("refund_count"), rs.getLong("gross"), rs.getLong("fee"), rs.getLong("net")))
+                .rowMapper((rs, i) -> rs.getLong("seller_id"))
                 .build();
     }
 

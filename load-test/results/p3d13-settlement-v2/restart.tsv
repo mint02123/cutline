@@ -1,0 +1,4 @@
+entries	sellers	chunk	fail_on_chunk	first_http	first_ms	restart_ms	restart_steps
+10000	100	500	1	500	142	230	settleSellers=70ms/read100/commit1 closeDay=23ms/read0/commit1
+100000	1000	500	2	500	860	930	settleSellers=287ms/read500/commit1 closeDay=113ms/read0/commit1
+1000000	10000	500	11	500	8593	10140	settleSellers=2479ms/read5000/commit10 closeDay=2031ms/read0/commit1

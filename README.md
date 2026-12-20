@@ -142,3 +142,4 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [3단계 10일차: 토스 테스트 연동 (계약 테스트 35개, 실제 서버 확인은 남음)](docs/reports/phase3-toss.md)
 - [3단계 11일차: 일별 정산 배치 (이월, 재실행 멱등, 청크 재시작)](docs/reports/phase3-settlement.md)
 - [3단계 12일차: 3자 대사 (결제, 원장, PG 거래 내역)](docs/reports/phase3-reconciliation.md)
+- [3단계 13일차: 정산 배치 측정 (합성 원장 100만 줄 136초 → 12초, 리더 구조 수정)](docs/reports/phase3-settlement-measure.md)
