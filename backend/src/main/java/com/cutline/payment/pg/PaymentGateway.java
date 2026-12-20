@@ -1,5 +1,8 @@
 package com.cutline.payment.pg;
 
+import java.time.Instant;
+import java.util.List;
+
 /**
  * 외부 PG(결제대행사) 경계. 1단계는 가짜 구현, 3단계에서 토스페이먼츠 구현으로 바꾼다.
  *
@@ -16,4 +19,7 @@ public interface PaymentGateway {
 
     /** 승인 취소(환불). 이미 취소된 결제를 다시 취소해도 성공으로 본다. */
     void cancel(String paymentKey, long orderId, String reason);
+
+    /** PG가 [from, to) 사이에 기록한 승인·취소 거래. 대사(ADR-021)가 결제 테이블과 맞춰 본다. 실패하면 {@link PgTimeoutException}. */
+    List<PgTransaction> transactions(Instant from, Instant to);
 }

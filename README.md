@@ -117,6 +117,7 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [018 PG 웹훅은 적어 두고 바로 200, 처리는 PG 재조회로만 한다](docs/adr/0018-pg-webhook-reinquire.md)
 - [019 토스 연동은 응답을 결과 모름 / 거절 / 닿지 못함으로 나누고, 계약 테스트로 고정한다](docs/adr/0019-toss-gateway-contract.md)
 - [020 일별 정산은 원장만 읽는 Spring Batch 잡으로, 닫힌 날은 고치지 않고 모자란 금액은 다음 정산으로 넘긴다](docs/adr/0020-daily-settlement-batch.md)
+- [021 대사는 주문 단위로 지금 상태를 맞춰 보고, 아직 움직이는 주문은 건너뛰며, 고치지 않고 남기기만 한다](docs/adr/0021-three-way-reconciliation.md)
 
 **트러블슈팅**: 재현 → 원인 → 해결 → 검증
 - [001 MySQL CHECK 제약 위반이 DataIntegrityViolationException으로 잡히지 않음](docs/troubleshooting/001-mysql-check-constraint-not-translated.md)
@@ -140,3 +141,4 @@ Java 21 (가상 스레드) · Spring Boot 4.1 · Spring Data JPA · MySQL 8.4 ·
 - [3단계 9일차: PG 웹훅, 결과 모르는 결제 확정 최대 5초 → 1초](docs/reports/phase3-pg-webhook.md)
 - [3단계 10일차: 토스 테스트 연동 (계약 테스트 35개, 실제 서버 확인은 남음)](docs/reports/phase3-toss.md)
 - [3단계 11일차: 일별 정산 배치 (이월, 재실행 멱등, 청크 재시작)](docs/reports/phase3-settlement.md)
+- [3단계 12일차: 3자 대사 (결제, 원장, PG 거래 내역)](docs/reports/phase3-reconciliation.md)

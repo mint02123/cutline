@@ -11,7 +11,13 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -57,6 +63,10 @@ public class TossPaymentGateway implements PaymentGateway {
 
     private final URI baseUrl;
     private final String authorization;
+    static final int TRANSACTION_PAGE = 5000;
+    private static final DateTimeFormatter TOSS_TIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneId.of("Asia/Seoul"));
+
     private final String orderIdPrefix;
     private final PgCallPolicy policy;
     private final HttpClient http;
@@ -135,6 +145,49 @@ public class TossPaymentGateway implements PaymentGateway {
     }
 
     /** 토스 orderId → 우리 주문 번호. 접두어가 없거나 숫자가 아니면 null (웹훅 수신에서 쓴다). */
+    /**
+     * 거래 조회 ({@code GET /v1/transactions}). 기간은 한국 시간 문자열로 보내고, 한 번에 최대 {@value #TRANSACTION_PAGE}건씩
+     * 마지막 거래 키({@code startingAfter})로 이어 읽는다. 상태 DONE은 승인, CANCELED·PARTIAL_CANCELED는 취소로 본다.
+     * 우리 주문 번호 형식(접두어 + 숫자)이 아닌 거래는 이 서비스의 것이 아니므로 뺀다.
+     */
+    @Override
+    public List<PgTransaction> transactions(Instant from, Instant to) {
+        List<PgTransaction> result = new ArrayList<>();
+        String after = null;
+        while (true) {
+            String query = "/v1/transactions?startDate=" + encode(TOSS_TIME.format(from)) + "&endDate="
+                    + encode(TOSS_TIME.format(to.minusMillis(1))) + "&limit=" + TRANSACTION_PAGE
+                    + (after == null ? "" : "&startingAfter=" + encode(after));
+            Response response = send(PgCallPolicy.Call.INQUIRE, 0, get(query));
+            if (!response.ok()) {
+                if (response.status() >= 500 || "FORBIDDEN_CONSECUTIVE_REQUEST".equals(response.errorCode())) {
+                    throw new PgTimeoutException("toss transactions: " + response.status() + " " + response.errorCode());
+                }
+                throw new PgRejectedException(response.errorCode(), response.errorMessage());
+            }
+            JsonNode page = response.body();
+            for (JsonNode t : page) {
+                Long orderId = parseOrderId(t.path("orderId").asString(""), orderIdPrefix);
+                if (orderId == null) {
+                    continue;
+                }
+                PgTransaction.Type type = switch (t.path("status").asString("")) {
+                    case "DONE" -> PgTransaction.Type.APPROVAL;
+                    case "CANCELED", "PARTIAL_CANCELED" -> PgTransaction.Type.CANCEL;
+                    default -> null;
+                };
+                if (type != null) {
+                    result.add(new PgTransaction(orderId, t.path("paymentKey").asString(null), type,
+                            Math.abs(t.path("amount").asLong(0)), OffsetDateTime.parse(t.path("transactionAt").asString()).toInstant()));
+                }
+            }
+            if (!page.isArray() || page.size() < TRANSACTION_PAGE) {
+                return result;
+            }
+            after = page.get(page.size() - 1).path("transactionKey").asString();
+        }
+    }
+
     public static Long parseOrderId(String tossOrderId, String prefix) {
         if (tossOrderId == null || !tossOrderId.startsWith(prefix)) {
             return null;

@@ -2,6 +2,7 @@ package com.cutline.settlement.api;
 
 import com.cutline.settlement.DailySettlementService;
 import com.cutline.settlement.DailySettlementService.DayResult;
+import com.cutline.settlement.ReconciliationService;
 import java.time.LocalDate;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -21,9 +22,17 @@ import org.springframework.web.bind.annotation.RestController;
 class SettlementController {
 
     private final DailySettlementService settlement;
+    private final ReconciliationService reconciliation;
 
-    SettlementController(DailySettlementService settlement) {
+    SettlementController(DailySettlementService settlement, ReconciliationService reconciliation) {
         this.settlement = settlement;
+        this.reconciliation = reconciliation;
+    }
+
+    /** 그날을 대사하고 결과를 남긴다 (ADR-021). 어긋난 주문 목록을 돌려준다. 정산 여부와 상관없이 돌릴 수 있다. */
+    @PostMapping("/internal/reconciliation/run")
+    ReconciliationService.DayRun reconcile(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return reconciliation.reconcile(date);
     }
 
     /** 동기 실행. 끝나면 그날 합계를 준다. 이미 닫힌 날이면 다시 계산하지 않고 outcome=ALREADY_CLOSED. */
