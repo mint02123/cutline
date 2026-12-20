@@ -29,7 +29,11 @@ public enum ErrorCode {
     TOO_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "주문이 몰려 잠시 받을 수 없습니다. 잠시 후 다시 시도해 주세요."),
     ADMISSION_REQUIRED(HttpStatus.FORBIDDEN, "대기열에서 입장한 뒤 주문할 수 있습니다."),
     ADMISSION_EXPIRED(HttpStatus.FORBIDDEN, "입장 시간이 지났습니다. 다시 줄을 서 주세요."),
-    QUEUE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "대기열에 잠시 접속할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+    QUEUE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "대기열에 잠시 접속할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    SETTLEMENT_DAY_NOT_OVER(HttpStatus.CONFLICT, "아직 끝나지 않은 영업일은 정산할 수 없습니다."),
+    SETTLEMENT_EARLIER_DAY_OPEN(HttpStatus.CONFLICT, "앞선 영업일의 정산이 닫히지 않았습니다."),
+    SETTLEMENT_LEDGER_INCOMPLETE(HttpStatus.CONFLICT, "원장에 아직 반영되지 않은 결제·환불 이벤트가 있습니다."),
+    SETTLEMENT_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "정산 배치가 실패했습니다. 같은 날을 다시 실행하면 이어서 진행합니다.");
 
     private final HttpStatus status;
     private final String title;
