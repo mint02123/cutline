@@ -40,6 +40,10 @@
 | `ADMISSION_REQUIRED` | 403 | 주문 요청에 입장 토큰(`X-Admission-Token`)이 없거나, 다른 회원·다른 드롭의 토큰이거나, 서명이 맞지 않음 |
 | `ADMISSION_EXPIRED` | 403 | 입장 후 주문 가능 시간(2분)이 지남. 다시 줄을 서야 함 |
 | `QUEUE_UNAVAILABLE` | 503 | 대기열(Redis)에 닿지 못하고 우회도 꺼져 있음(`cutline.queue.bypass-on-outage=false`). 기본 설정에서는 나오지 않음 |
+| `SETTLEMENT_DAY_NOT_OVER` | 409 | 내부 정산 API: 오늘(한국 시간) 또는 그 뒤 날짜를 닫으려 함 |
+| `SETTLEMENT_EARLIER_DAY_OPEN` | 409 | 내부 정산 API: 원장이 있는 앞선 날이 아직 닫히지 않음 (이월 금액이 정해지지 않았으므로) |
+| `SETTLEMENT_LEDGER_INCOMPLETE` | 409 | 내부 정산 API: 그날까지의 결제·환불 이벤트 중 원장에 없는 것이 있음 (발행·소비 지연 또는 DLT) |
+| `SETTLEMENT_FAILED` | 500 | 내부 정산 API: 배치 실행 실패. 같은 날을 다시 실행하면 마지막으로 커밋한 청크 뒤부터 이어서 진행 |
 
 ## 주문 요청의 멱등성
 

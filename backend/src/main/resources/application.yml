@@ -21,6 +21,13 @@ spring:
       ddl-auto: validate
     properties:
       hibernate.jdbc.time_zone: UTC
+  batch:
+    job:
+      # 배치는 앱이 뜰 때 돌리지 않는다. 매일 새벽 스케줄 또는 내부 API가 띄운다.
+      enabled: false
+    jdbc:
+      # 메타 테이블(BATCH_*)은 Flyway V5가 만든다.
+      initialize-schema: never
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -111,6 +118,15 @@ cutline:
       # 한 메시지의 브로커 응답을 기다리는 시간. 프로듀서 delivery.timeout.ms보다 길어야 실패가 여기서 먼저 끊기지 않는다.
       send-timeout: PT10S
   settlement:
+    batch:
+      # 일별 정산 (설계 3-3, ADR-020). 판매자 n명씩 읽고 쓰고 커밋한다. 13일차에 100/500/1000을 잰다.
+      chunk-size: 500
+      # 매일 어제까지 열린 날을 닫는다 (한국 시간). 끄면 내부 API로만 돌린다.
+      cron: "0 30 0 * * *"
+      schedule:
+        enabled: true
+      # 그날까지의 결제·환불 이벤트가 모두 원장에 있을 때만 닫는다 (아웃박스와 원장을 비교).
+      require-complete-ledger: true
     ledger:
       # 주문 이벤트를 소비해 정산 원장을 쌓는다 (설계 3-3). 끄면 정합성 규칙 ledger_matches_payments도 보지 않는다.
       enabled: true
