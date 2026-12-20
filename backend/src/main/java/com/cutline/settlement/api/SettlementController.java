@@ -3,6 +3,7 @@ package com.cutline.settlement.api;
 import com.cutline.settlement.DailySettlementService;
 import com.cutline.settlement.DailySettlementService.DayResult;
 import com.cutline.settlement.ReconciliationService;
+import com.cutline.settlement.SettlementFaults;
 import java.time.LocalDate;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -10,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,10 +25,22 @@ class SettlementController {
 
     private final DailySettlementService settlement;
     private final ReconciliationService reconciliation;
+    private final SettlementFaults faults;
 
-    SettlementController(DailySettlementService settlement, ReconciliationService reconciliation) {
+    SettlementController(DailySettlementService settlement, ReconciliationService reconciliation, SettlementFaults faults) {
         this.settlement = settlement;
         this.reconciliation = reconciliation;
+        this.faults = faults;
+    }
+
+    /** 재시작 측정용 (13일차): 다음 실행의 n번째 청크 쓰기를 한 번 실패시킨다. 0 이하면 해제. */
+    @PutMapping("/internal/settlement/faults")
+    void faults(@RequestParam int failOnChunk) {
+        if (failOnChunk > 0) {
+            faults.failOnChunk(failOnChunk);
+        } else {
+            faults.reset();
+        }
     }
 
     /** 그날을 대사하고 결과를 남긴다 (ADR-021). 어긋난 주문 목록을 돌려준다. 정산 여부와 상관없이 돌릴 수 있다. */

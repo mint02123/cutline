@@ -1,0 +1,11 @@
+date_utc: 2026-12-20T15:07:06Z
+cpu: 4 x Intel(R) Xeon(R) Processor @ 2.30GHz
+memory_gb: 15
+java: openjdk version "21.0.13.1" 2026-11-17
+mysql: 8.4.13
+innodb_buffer_pool_mb: 128
+sizes: 10000 100000 1000000  chunks: 100 500 1000  runs: 3  sellers_per: 100
+data: synthetic ledger + outbox rows (load-test/settlement/seed-ledger.sql)
+seed_10000_s: 0
+seed_100000_s: 3
+seed_1000000_s: 30
