@@ -1,0 +1,12 @@
+1000	45.4	133.54	44997.5	UPDATE `drop_event` SET `remaining_qty` = `remaining_qty` - ? WHERE `id` = ? AND STATUS IN (...) AND `opens_at` <= ? AND `remaining_qty` >= 
+8007	1.5	32.14	561.8	INSERT INTO `pg_webhook_event` ( `event_type` , `order_id` , `payment_key` , `claimed_status` , `claimed_amount` , STATUS , `outcome` , `det
+5032	0.74	9.71	0	COMMIT
+10064	0.09	4.14	0	SET `autocommit` = ?
+1801	0.29	5.92	2.4	INSERT INTO `outbox_event` ( `event_id` , `aggregate_type` , `aggregate_id` , `event_type` , `payload` , `occurred_at` ) VALUES (...)
+172	2.17	44.15	4.1	UPDATE `pg_webhook_event` `w` JOIN `payment` `p` ON `p` . `order_id` = `w` . `order_id` SET `w` . `status` = ? , `w` . `outcome` = ? , `w` .
+804	0.41	34.48	36	UPDATE `payment` SET STATUS = ? , `pg_payment_key` = ? , `approved_at` = ? , `updated_at` = ? WHERE `order_id` = ? AND STATUS IN (...)
+1000	0.33	5.17	1.5	UPDATE `idempotency_key` SET STATUS = ? , `response_status` = ? , `response_body` = ? WHERE `member_id` = ? AND `idem_key` = ?
+801	0.39	3.4	1.1	UPDATE `orders` SET STATUS = ? , `version` = `version` + ? , `updated_at` = ? WHERE `id` = ? AND STATUS = ?
+1000	0.31	3.03	4.7	INSERT INTO `member_drop_quota` ( `drop_id` , `member_id` , `used_qty` ) VALUES (...) AS `incoming` ON DUPLICATE KEY UPDATE `used_qty` = IF 
+1000	0.3	3.51	2.4	INSERT INTO `orders` ( `amount` , `created_at` , `drop_id` , `hold_expires_at` , `member_id` , `qty` , STATUS , `updated_at` , `version` ) V
+801	0.34	2.96	2.3	SELECT `o` . `drop_id` , `p` . `seller_id` , `o` . `member_id` , `o` . `qty` , `o` . `amount` , `o` . `status` , `s` . `fee_rate_bps` FROM `

@@ -11,6 +11,7 @@
 # Kafka 장애: KAFKA_PAUSE_AT_MS=2000 KAFKA_PAUSE_MS=60000 이면 오픈 2초 뒤 Kafka 컨테이너를 60초 동안 일시 정지한다 (3단계 5일차)
 # PG 장애: PG_OUTAGE_AT_MS=2000 PG_OUTAGE_MS=10000 PG_OUTAGE_MODE=HANG 이면 오픈 2초 뒤 10초 동안 가짜 PG가 응답하지 않는다 (REFUSE는 연결 거부, 3단계 6일차)
 # PG 지연: APP_ARGS='--cutline.pg.fake.delay-ms=300 --cutline.pg.fake.latency-model=LONG_TAIL --cutline.pg.fake.latency-spread=1.0'
+# PG 웹훅: APP_ARGS='--cutline.pg.fake.webhook.enabled=true --cutline.pg.fake.webhook.copies=10'
 # Redis 장애: REDIS_PAUSE_AT_MS=2000 REDIS_PAUSE_MS=3000 이면 오픈 2초 뒤 Redis 컨테이너를 3초 동안 일시 정지한다 (ADR-010)
 # Kafka: 기본은 KAFKA=on (3단계부터 Kafka가 같은 기계에서 돈다). KAFKA=off면 컨테이너를 멈추고 잰다 (2단계와 같은 조건).
 # 대기열 측정: SCRIPT=drop-queue.js 이면 줄 서기 → 입장 → 주문 순서로 돌고, 도착 순서와 구매 성공의 일치율(fairness.txt)을 남긴다
@@ -308,6 +309,24 @@ mysql_root cutline -e "
          END {printf "paid n=%d p50=%.0f p99=%.0f max=%.0f\n", NR, p(a, NR, .5), p(a, NR, .99), a[NR];
               printf "over_1s n=%d p50=%.0f max=%.0f\n", k, p(s, k, .5), s[k]}' > "$OUT/payment-settle.txt" || true
 cat "$OUT/payment-settle.txt" 2>/dev/null || true
+# PG 웹훅 (3단계 9일차, ADR-018): 측정 대상 드롭 주문의 웹훅 처리 결과별 수, 받음 → 처리 지연,
+# 웹훅이 확정한 결제(APPLIED = 응답을 못 받은 결제)의 결제 요청 → 결제 완료 시간
+pct2() { sort -n | awk '{v[NR]=$1} END {if (NR==0) {print "n=0"; exit} printf "n=%d p50=%.0f p95=%.0f max=%.0f\n", NR, v[int((NR-1)*0.5)+1], v[int((NR-1)*0.95)+1], v[NR]}'; }
+{
+  mysql_root cutline -e "
+    SELECT CONCAT('outcome_', COALESCE(w.outcome, w.status)), COUNT(*) FROM pg_webhook_event w JOIN orders o ON o.id = w.order_id
+    WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) GROUP BY 1 ORDER BY 1" 2>/dev/null | tr '\t' ' '
+  echo "process_lag_ms $(mysql_root cutline -e "
+    SELECT TIMESTAMPDIFF(MICROSECOND, w.received_at, w.processed_at) / 1000 FROM pg_webhook_event w JOIN orders o ON o.id = w.order_id
+    WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) AND w.processed_at IS NOT NULL" 2>/dev/null | pct2)"
+  echo "applied_settle_ms $(mysql_root cutline -e "
+    SELECT TIMESTAMPDIFF(MICROSECOND, p.created_at, e.occurred_at) / 1000
+    FROM pg_webhook_event w JOIN payment p ON p.order_id = w.order_id
+    JOIN outbox_event e ON e.aggregate_id = p.order_id AND e.aggregate_type = 'order' AND e.event_type = 'OrderPaid'
+    JOIN orders o ON o.id = p.order_id
+    WHERE o.drop_id = (SELECT MAX(id) FROM drop_event) AND w.outcome = 'APPLIED'" 2>/dev/null | pct2)"
+} > "$OUT/webhook.txt"
+cat "$OUT/webhook.txt"
 # 이벤트별 지연 (측정 대상 드롭): 발생 → 발행 표시, 발생 → 원장 반영(OrderPaid만). p50·p95·p99·최대를 낸다.
 mysql_root cutline -e "
   SELECT TIMESTAMPDIFF(MICROSECOND, e.occurred_at, e.published_at) / 1000,
