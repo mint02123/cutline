@@ -2,6 +2,8 @@ package com.cutline.payment;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import com.cutline.payment.pg.TossPaymentGateway;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -24,10 +26,12 @@ public class PgWebhookInbox {
 
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final String orderIdPrefix;
 
-    PgWebhookInbox(JdbcTemplate jdbc, Clock clock) {
+    PgWebhookInbox(JdbcTemplate jdbc, Clock clock, @Value("${cutline.pg.order-id-prefix:}") String orderIdPrefix) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.orderIdPrefix = orderIdPrefix;
     }
 
     /** 처리할 웹훅이면 RECEIVED로, 처리할 수 없는 웹훅(다른 종류, 주문 번호 없음)이면 바로 DONE·IGNORED로 적는다. */
@@ -35,7 +39,7 @@ public class PgWebhookInbox {
         Timestamp now = Timestamp.from(clock.instant());
         String eventType = webhook.eventType() == null ? "" : truncate(webhook.eventType(), 50);
         Data data = webhook.data();
-        Long orderId = data == null ? null : parseOrderId(data.orderId());
+        Long orderId = data == null ? null : TossPaymentGateway.parseOrderId(data.orderId(), orderIdPrefix);
         String ignored = null;
         if (!PAYMENT_STATUS_CHANGED.equals(eventType)) {
             ignored = "unsupported event type";
@@ -53,13 +57,6 @@ public class PgWebhookInbox {
                 ignored == null ? "RECEIVED" : "DONE",
                 ignored == null ? null : "IGNORED",
                 ignored, now, now, ignored == null ? null : now);
-    }
-
-    private static Long parseOrderId(String raw) {
-        if (raw == null || raw.isEmpty() || raw.length() > 18 || !raw.chars().allMatch(Character::isDigit)) {
-            return null;
-        }
-        return Long.parseLong(raw);
     }
 
     private static String truncate(String value, int max) {

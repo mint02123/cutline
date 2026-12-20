@@ -126,8 +126,14 @@ cutline:
     # 로컬·측정용 단일 브로커는 1. 5단계 Strimzi 3대에서는 3으로 올린다.
     replicas: 1
   pg:
-    # fake: 장애 주입이 되는 가짜 PG (1단계). 3단계에서 tosspayments 구현을 추가한다.
-    provider: fake
+    # fake: 장애 주입이 되는 가짜 PG (1단계). toss: 토스페이먼츠 (3단계 10일차, 프로필 toss).
+    provider: fake            # fake | toss. 부하 측정은 fake (ADR-019)
+    # 토스 orderId는 6~64자라 우리 주문 번호 앞에 붙인다. 가짜 PG는 그대로 쓴다. 웹훅의 orderId도 이 접두어를 떼고 읽는다.
+    order-id-prefix: ""
+    toss:
+      base-url: https://api.tosspayments.com
+      # API 개별 연동 키(test_sk_…). 주문 번호로 조회하는 API는 결제위젯 키(test_gsk_)로는 부를 수 없다. 저장소에 넣지 않는다.
+      secret-key: ${TOSS_SECRET_KEY:}
     policy:
       # 호출별 시간 초과와 재시도 (설계 3-1, ADR-016). 승인은 재시도하지 않는다.
       connect-timeout: PT1S
