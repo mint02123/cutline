@@ -8,7 +8,7 @@ case "$TOSS_SECRET_KEY" in test_*) ;; *) echo "refusing: only test keys (test_..
 BASE=${TOSS_BASE_URL:-https://api.tosspayments.com}
 START=${1:-$(date -d '7 days ago' +%Y-%m-%dT00:00:00)}
 END=${2:-$(date +%Y-%m-%dT23:59:59)}
-AUTH="Authorization: Basic $(printf '%s:' "$TOSS_SECRET_KEY" | base64 -w0)"
+AUTH="Authorization: Basic $(printf '%s:' "$TOSS_SECRET_KEY" | base64 | tr -d '\n')"
 OUT="$(dirname "$0")/../results/toss-check-$(date +%Y%m%d-%H%M%S).txt"
 mkdir -p "$(dirname "$OUT")"
 
