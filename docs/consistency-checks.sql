@@ -78,6 +78,25 @@ UNION ALL
 SELECT CONCAT('settlement_entry ', e.id, ': order ', e.order_id, ' does not exist')
 FROM settlement_entry e LEFT JOIN orders o ON o.id = e.order_id WHERE o.id IS NULL;
 
+-- [settlement_matches_ledger] 닫힌 날의 판매자별 정산 = 그날 원장 합 (ADR-020).
+SELECT CONCAT('settlement ', l.business_date, ' seller ', l.seller_id, ': ledger entries=', l.c, ' net=', l.n,
+  ', settled entries=', COALESCE(s.sale_count + s.refund_count, 0), ' net=', COALESCE(s.net_amount, 0))
+FROM (SELECT e.business_date, e.seller_id, COUNT(*) AS c, SUM(e.gross_amount) AS g, SUM(e.fee_amount) AS f,
+ SUM(e.payout_amount) AS n
+      FROM settlement_entry e JOIN settlement_day d ON d.business_date = e.business_date
+      GROUP BY e.business_date, e.seller_id) l
+LEFT JOIN seller_settlement s ON s.business_date = l.business_date AND s.seller_id = l.seller_id
+WHERE s.id IS NULL OR s.sale_count + s.refund_count <> l.c OR s.gross_amount <> l.g OR s.fee_amount <> l.f
+   OR s.net_amount <> l.n
+UNION ALL
+SELECT CONCAT('settlement ', s.business_date, ' seller ', s.seller_id, ': settled but no ledger entries')
+FROM seller_settlement s
+LEFT JOIN settlement_entry e ON e.business_date = s.business_date AND e.seller_id = s.seller_id
+WHERE e.id IS NULL;
+
+-- [pg_matches_payments] PG 거래 내역과 결제·원장이 주문마다 같다 (ADR-021). SQL이 아니라 PG 거래 조회와 비교한다:
+-- POST /internal/reconciliation/run?date=YYYY-MM-DD 또는 GET /internal/consistency.
+
 -- [gate_tokens_within_stock] Redis 관문 토큰 <= MySQL 남은 재고 (ADR-009). SQL이 아니라 Redis와 비교한다.
 -- 판매 예정·판매 중인 드롭 목록을 뽑은 뒤, 각 드롭에 대해 redis-cli HGET 'gate:{<id>}' stock 값이 remaining_qty 이하인지 본다.
 SELECT id, remaining_qty FROM drop_event WHERE status IN ('SCHEDULED', 'OPEN');

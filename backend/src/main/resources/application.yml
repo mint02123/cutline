@@ -135,6 +135,12 @@ cutline:
       retry:
         # 처리 실패를 다시 시도하는 총 시간. 넘으면 <토픽>.DLT로 옮긴다.
         max-elapsed: PT30S
+  reconciliation:
+    # 3자 대사 (ADR-021). 이 시간 안에 결제나 PG 거래가 바뀐 주문은 아직 맞추는 중일 수 있어 보지 않는다.
+    # 복구 작업(30초 뒤 조회)과 웹훅 재시도(최대 약 1분)보다 넉넉하게 둔다.
+    grace: PT5M
+    # 정합성 체커에 pg_matches_payments 규칙을 넣는다 (최근 하루, PG 거래 조회 API를 부름).
+    check-pg: true
   events:
     # 주문·결제 이벤트 토픽 (설계 3-2). 키 = 주문 ID.
     topic: cutline.order-events

@@ -1,6 +1,10 @@
 package com.cutline.payment.pg;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,6 +63,9 @@ public class FakePaymentGateway implements PaymentGateway {
     private final AtomicInteger inquiryFailuresLeft = new AtomicInteger();
     private final AtomicInteger cancelFailuresLeft = new AtomicInteger();
     private final Queue<Fault> scripted = new ConcurrentLinkedQueue<>();
+    /** PG 거래 내역 (승인, 취소). 실제 PG의 거래 조회 API에 해당한다. */
+    private final Queue<PgTransaction> transactions = new ConcurrentLinkedQueue<>();
+    private final Clock clock;
 
     private final PgCallPolicy policy;
     private final double declineRate;
@@ -74,7 +81,7 @@ public class FakePaymentGateway implements PaymentGateway {
     private volatile boolean inquiryFails;
     private volatile Consumer<StatusChange> statusListener = change -> { };
 
-    public FakePaymentGateway(PgCallPolicy policy,
+    public FakePaymentGateway(PgCallPolicy policy, Clock clock,
                               @Value("${cutline.pg.fake.delay-ms:0}") long delayMs,
                               @Value("${cutline.pg.fake.latency-model:FIXED}") PgLatency.Model latencyModel,
                               @Value("${cutline.pg.fake.latency-spread:0}") double latencySpread,
@@ -82,6 +89,7 @@ public class FakePaymentGateway implements PaymentGateway {
                               @Value("${cutline.pg.fake.lost-response-rate:0}") double lostResponseRate,
                               @Value("${cutline.pg.fake.timeout-rate:0}") double timeoutRate) {
         this.policy = policy;
+        this.clock = clock;
         this.configuredLatency = new PgLatency(latencyModel, delayMs, latencySpread);
         this.latency = configuredLatency;
         this.declineRate = declineRate;
@@ -140,11 +148,32 @@ public class FakePaymentGateway implements PaymentGateway {
             return new Charge(c.paymentKey(), c.amount(), true);
         });
         if (changed[0]) {
+            record(orderId, after, PgTransaction.Type.CANCEL);
             statusListener.accept(new StatusChange(orderId, after.paymentKey(), PgResult.Status.CANCELED, after.amount()));
         }
         if (timedOut) {
             throw new PgTimeoutException("fake pg: cancel took longer than the response timeout, order " + orderId);
         }
+    }
+
+    @Override
+    public List<PgTransaction> transactions(Instant from, Instant to) {
+        if (outage == Outage.REFUSE) {
+            throw new PgUnavailableException("fake pg: connection refused (transactions)");
+        }
+        return transactions.stream()
+                .filter(t -> !t.at().isBefore(from) && t.at().isBefore(to))
+                .sorted(Comparator.comparing(PgTransaction::at))
+                .toList();
+    }
+
+    private void record(long orderId, Charge charge, PgTransaction.Type type) {
+        transactions.add(new PgTransaction(orderId, charge.paymentKey(), type, charge.amount(), clock.instant()));
+    }
+
+    /** 대사 테스트용: 우리 쪽에는 남지 않는 PG 거래를 직접 넣는다 (예: 우리가 모르는 승인). */
+    public void recordTransaction(PgTransaction transaction) {
+        transactions.add(transaction);
     }
 
     /** 같은 주문의 두 번째 승인은 새로 돈을 빼지 않고 처음 결과를 돌려준다. 취소된 건은 거절한다. */
@@ -156,6 +185,7 @@ public class FakePaymentGateway implements PaymentGateway {
             return new Charge(paymentKey, amount, false);
         });
         if (created[0]) {
+            record(orderId, charge, PgTransaction.Type.APPROVAL);
             statusListener.accept(new StatusChange(orderId, paymentKey, PgResult.Status.APPROVED, amount));
         }
         if (charge.canceled()) {
@@ -281,6 +311,7 @@ public class FakePaymentGateway implements PaymentGateway {
         Charge before = charges.get(orderId);
         if (before != null && !before.canceled()) {
             charges.put(orderId, new Charge(before.paymentKey(), before.amount(), true));
+            record(orderId, before, PgTransaction.Type.CANCEL);
             statusListener.accept(new StatusChange(orderId, before.paymentKey(), PgResult.Status.CANCELED, before.amount()));
         }
     }
@@ -316,6 +347,7 @@ public class FakePaymentGateway implements PaymentGateway {
     public void reset() {
         charges.clear();
         chargeCounts.clear();
+        transactions.clear();
         scripted.clear();
         cancelCalls.set(0);
         inquiryCalls.set(0);

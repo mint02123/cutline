@@ -7,7 +7,10 @@ import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -19,6 +22,10 @@ import java.io.InputStream;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.Base64;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -243,6 +250,61 @@ class TossPaymentGatewayContractTest {
     static com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder error(int status, String code) {
         return aResponse().withStatus(status).withHeader("Content-Type", "application/json")
                 .withBody("{\"code\":\"" + code + "\",\"message\":\"message for " + code + "\"}");
+    }
+
+    // ---- 거래 조회 (12일차 대사) ----
+
+    @Test
+    void 거래_조회는_한국_시간으로_기간을_보내고_승인과_취소를_나누며_남의_주문은_뺀다() {
+        toss.stubFor(get(urlPathEqualTo("/v1/transactions")).willReturn(okJson("[" + String.join(",",
+                transaction("tx-1", "pk-1", PREFIX + 42, "DONE", 219_000, "2026-12-01T09:00:01+09:00"),
+                transaction("tx-2", "pk-1", PREFIX + 42, "CANCELED", 219_000, "2026-12-01T10:00:00+09:00"),
+                transaction("tx-3", "pk-9", "other-shop-7", "DONE", 1_000, "2026-12-01T11:00:00+09:00"),
+                transaction("tx-4", "pk-2", PREFIX + 43, "WAITING_FOR_DEPOSIT", 5_000, "2026-12-01T12:00:00+09:00")) + "]")));
+
+        List<PgTransaction> result = gateway.transactions(Instant.parse("2026-11-30T15:00:00Z"), Instant.parse("2026-12-01T15:00:00Z"));
+
+        assertThat(result).containsExactly(
+                new PgTransaction(42, "pk-1", PgTransaction.Type.APPROVAL, 219_000, Instant.parse("2026-12-01T00:00:01Z")),
+                new PgTransaction(42, "pk-1", PgTransaction.Type.CANCEL, 219_000, Instant.parse("2026-12-01T01:00:00Z")));
+        toss.verify(getRequestedFor(urlPathEqualTo("/v1/transactions"))
+                .withQueryParam("startDate", equalTo("2026-12-01T00:00:00"))
+                .withQueryParam("endDate", equalTo("2026-12-01T23:59:59"))
+                .withQueryParam("limit", equalTo(Integer.toString(TossPaymentGateway.TRANSACTION_PAGE)))
+                .withQueryParam("startingAfter", absent()));
+    }
+
+    @Test
+    void 거래_조회는_한_페이지가_가득_차면_마지막_거래_키로_이어_읽는다() {
+        int page = TossPaymentGateway.TRANSACTION_PAGE;
+        String full = IntStream.range(0, page)
+                .mapToObj(i -> transaction("tx-" + i, "pk-" + i, PREFIX + i, "DONE", 100, "2026-12-01T09:00:00+09:00"))
+                .collect(Collectors.joining(",", "[", "]"));
+        toss.stubFor(get(urlPathEqualTo("/v1/transactions")).withQueryParam("startingAfter", absent()).willReturn(okJson(full)));
+        toss.stubFor(get(urlPathEqualTo("/v1/transactions")).withQueryParam("startingAfter", equalTo("tx-" + (page - 1)))
+                .willReturn(okJson("[" + transaction("tx-last", "pk-last", PREFIX + 999_999, "DONE", 100,
+                        "2026-12-01T09:00:00+09:00") + "]")));
+
+        List<PgTransaction> result = gateway.transactions(Instant.parse("2026-11-30T15:00:00Z"), Instant.parse("2026-12-01T15:00:00Z"));
+
+        assertThat(result).hasSize(page + 1);
+        assertThat(result.getLast().orderId()).isEqualTo(999_999);
+    }
+
+    @Test
+    void 거래_조회의_5xx는_다시_물을_수_있는_실패다() {
+        toss.stubFor(get(urlPathEqualTo("/v1/transactions")).willReturn(aResponse().withStatus(500)
+                .withBody("{\"code\":\"FAILED_INTERNAL_SYSTEM_PROCESSING\",\"message\":\"x\"}")));
+
+        assertThatThrownBy(() -> gateway.transactions(Instant.EPOCH, Instant.EPOCH.plusSeconds(60)))
+                .isInstanceOf(PgTimeoutException.class);
+    }
+
+    static String transaction(String key, String paymentKey, String orderId, String status, long amount, String at) {
+        return """
+                {"mId":"tvivarepublica","transactionKey":"%s","paymentKey":"%s","orderId":"%s","method":"카드",
+                 "customerKey":null,"useEscrow":false,"receiptUrl":"https://example.invalid","status":"%s",
+                 "transactionAt":"%s","currency":"KRW","amount":%d}""".formatted(key, paymentKey, orderId, status, at, amount);
     }
 
     static String payment(String paymentKey, long orderId, String status, long amount) {

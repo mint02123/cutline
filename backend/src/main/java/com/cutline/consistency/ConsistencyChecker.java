@@ -2,6 +2,10 @@ package com.cutline.consistency;
 
 import com.cutline.order.GateResync;
 import com.cutline.order.GateUnavailableException;
+import com.cutline.settlement.ReconciliationService;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
@@ -129,18 +133,53 @@ public class ConsistencyChecker {
             SELECT CONCAT('settlement_entry ', e.id, ': order ', e.order_id, ' does not exist')
             FROM settlement_entry e LEFT JOIN orders o ON o.id = e.order_id WHERE o.id IS NULL""");
 
-    public static final int RULE_COUNT = RULES.size() + 3;
+    /**
+     * 닫힌 날의 판매자별 정산이 그날 원장 합과 같다 (ADR-020). 정산이 끝난 뒤 그날 날짜로 원장이 늘었거나(늦게 들어온 이벤트)
+     * 정산 줄이 빠졌으면 잡힌다. 늦은 이벤트는 정산 전 확인(원장 완전성)이 막으므로 정상이라면 0건이다.
+     */
+    public static final Rule SETTLEMENT_RULE = new Rule("settlement_matches_ledger",
+            "닫힌 날의 판매자별 정산(건수, 총액, 수수료, 지급액 합) = 그날 원장 합",
+            """
+            SELECT CONCAT('settlement ', l.business_date, ' seller ', l.seller_id, ': ledger entries=', l.c, ' net=', l.n,
+                          ', settled entries=', COALESCE(s.sale_count + s.refund_count, 0), ' net=', COALESCE(s.net_amount, 0))
+            FROM (SELECT e.business_date, e.seller_id, COUNT(*) AS c, SUM(e.gross_amount) AS g, SUM(e.fee_amount) AS f,
+                         SUM(e.payout_amount) AS n
+                  FROM settlement_entry e JOIN settlement_day d ON d.business_date = e.business_date
+                  GROUP BY e.business_date, e.seller_id) l
+            LEFT JOIN seller_settlement s ON s.business_date = l.business_date AND s.seller_id = l.seller_id
+            WHERE s.id IS NULL OR s.sale_count + s.refund_count <> l.c OR s.gross_amount <> l.g OR s.fee_amount <> l.f
+               OR s.net_amount <> l.n
+            UNION ALL
+            SELECT CONCAT('settlement ', s.business_date, ' seller ', s.seller_id, ': settled but no ledger entries')
+            FROM seller_settlement s
+            LEFT JOIN settlement_entry e ON e.business_date = s.business_date AND e.seller_id = s.seller_id
+            WHERE e.id IS NULL""");
+
+    /** PG 거래 내역과 결제 테이블, 원장이 주문 단위로 같다 (ADR-021, 대사 작업과 같은 규칙). SQL이 아니라 PG 조회가 필요하다. */
+    public static final Rule PG_RULE = new Rule("pg_matches_payments",
+            "PG 거래(승인·취소)와 결제 상태·금액, 원장이 주문마다 같다 (최근 하루, 결과 모르는 결제는 제외)",
+            "ReconciliationService.findMismatches (PG 거래 조회 API와 비교)");
+
+    public static final int RULE_COUNT = RULES.size() + 5;
 
     private final JdbcTemplate jdbc;
     private final GateResync gate;
     private final boolean relayEnabled;
     private final boolean ledgerEnabled;
 
-    ConsistencyChecker(JdbcTemplate jdbc, GateResync gate,
+    private final ReconciliationService reconciliation;
+    private final Clock clock;
+    private final boolean pgCheckEnabled;
+
+    ConsistencyChecker(JdbcTemplate jdbc, GateResync gate, ReconciliationService reconciliation, Clock clock,
                        @Value("${cutline.outbox.relay.enabled:true}") boolean relayEnabled,
-                       @Value("${cutline.settlement.ledger.enabled:true}") boolean ledgerEnabled) {
+                       @Value("${cutline.settlement.ledger.enabled:true}") boolean ledgerEnabled,
+                       @Value("${cutline.reconciliation.check-pg:true}") boolean pgCheckEnabled) {
         this.jdbc = jdbc;
         this.gate = gate;
+        this.reconciliation = reconciliation;
+        this.clock = clock;
+        this.pgCheckEnabled = pgCheckEnabled;
         this.relayEnabled = relayEnabled;
         this.ledgerEnabled = ledgerEnabled;
     }
@@ -154,6 +193,27 @@ public class ConsistencyChecker {
         return jdbc.queryForList(rule.sql(), String.class).stream()
                 .map(detail -> new Violation(rule.name(), detail))
                 .toList();
+    }
+
+    /** {@link #SETTLEMENT_RULE}만 돌린다. */
+    public List<Violation> checkSettlement() {
+        return run(SETTLEMENT_RULE);
+    }
+
+    /**
+     * {@link #PG_RULE}만 돌린다. 최근 하루 동안 움직인 주문을 유예 없이 본다(트래픽이 멈춘 뒤 부르므로).
+     * PG에 닿지 못하면 위반 한 건으로 알린다.
+     */
+    public List<Violation> checkPg() {
+        Instant now = clock.instant();
+        try {
+            return reconciliation.findMismatches(now.minus(Duration.ofDays(1)), now.plusMillis(1), Duration.ZERO).mismatches()
+                    .stream()
+                    .map(m -> new Violation(PG_RULE.name(), "order " + m.orderId() + " " + m.type() + ": " + m.detail()))
+                    .toList();
+        } catch (RuntimeException e) {
+            return List.of(new Violation(PG_RULE.name(), "PG 거래 조회 불가: " + e.getMessage()));
+        }
     }
 
     /** {@link #OUTBOX_RULE}만 돌린다. 릴레이를 끈 통합 테스트에서 릴레이를 직접 부른 뒤 확인할 때 쓴다. */
@@ -175,6 +235,10 @@ public class ConsistencyChecker {
         }
         if (ledgerEnabled) {
             violations.addAll(checkLedger());
+        }
+        violations.addAll(checkSettlement());
+        if (pgCheckEnabled) {
+            violations.addAll(checkPg());
         }
         try {
             gate.tokensAboveStock().forEach(detail -> violations.add(new Violation(GATE_RULE.name(), detail)));

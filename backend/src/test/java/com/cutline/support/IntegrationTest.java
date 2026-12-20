@@ -28,7 +28,9 @@ import org.springframework.context.annotation.Import;
         // 원장 테스트는 LedgerRecorder를 직접 부르거나, 자기 토픽으로 소비자를 켠다 (LedgerConsumerTest).
         "cutline.settlement.ledger.enabled=false",
         // 승인 서킷은 테스트끼리 공유되는 빈이라, 장애를 주입하는 테스트가 다른 테스트의 결제를 막을 수 있다. 서킷 테스트만 켠다.
-        "cutline.pg.circuit.enabled=false"})
+        "cutline.pg.circuit.enabled=false",
+        // 가짜 PG는 테스트끼리 공유되는 빈이고, 장애를 일부러 남기는 테스트가 있다. PG 대사 규칙은 대사 테스트만 켠다.
+        "cutline.reconciliation.check-pg=false"})
 @AutoConfigureMockMvc
 @Import({MySqlTestContainer.class, RedisTestContainer.class, KafkaTestContainer.class, TestClockConfig.class})
 public @interface IntegrationTest {
