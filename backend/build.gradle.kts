@@ -36,6 +36,8 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-mysql")
     testImplementation("org.testcontainers:testcontainers-kafka")
+    // 토스 연동 계약 테스트 (3단계 10일차). Jetty를 숨긴 standalone 판을 써서 앱의 웹 서버와 섞이지 않게 한다.
+    testImplementation("org.wiremock:wiremock-standalone:3.13.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
